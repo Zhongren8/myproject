@@ -2,6 +2,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit_visual_tools/moveit_visual_tools.h>
+#include <tf2/LinearMath/Quaternion.h>
+#include <tf2/LinearMath/Matrix3x3.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 // 全局变量
 std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group;
@@ -19,6 +22,30 @@ void visualizePlan(const moveit::planning_interface::MoveGroupInterface::Plan &p
             move_group->getRobotModel()->getJointModelGroup(move_group->getName()));
         visual_tools->trigger();
     }
+}
+
+// 沿末端坐标系Z轴移动
+geometry_msgs::msg::Pose moveAlongToolZ(const geometry_msgs::msg::Pose &current_pose, double distance)
+{
+    // 将四元数转换为旋转矩阵
+    tf2::Quaternion q(
+        current_pose.orientation.x,
+        current_pose.orientation.y,
+        current_pose.orientation.z,
+        current_pose.orientation.w);
+
+    tf2::Matrix3x3 rotation_matrix(q);
+
+    // 获取末端坐标系的Z轴方向（旋转矩阵的第三列）
+    tf2::Vector3 tool_z_axis = rotation_matrix.getColumn(2);
+
+    // 沿末端Z轴移动
+    geometry_msgs::msg::Pose target_pose = current_pose;
+    target_pose.position.x += tool_z_axis.x() * distance;
+    target_pose.position.y += tool_z_axis.y() * distance;
+    target_pose.position.z += tool_z_axis.z() * distance;
+
+    return target_pose;
 }
 
 // 移动到命名位置
@@ -73,7 +100,7 @@ bool executeCartesianPath(const std::vector<geometry_msgs::msg::Pose> &waypoints
 
     RCLCPP_INFO(node->get_logger(), "→ 路径规划完成度: %.1f%%", fraction * 100.0);
 
-    if (fraction > 0.9)
+    if (fraction > 0.99)
     {
         moveit::planning_interface::MoveGroupInterface::Plan plan;
         plan.trajectory_ = trajectory;
@@ -170,12 +197,11 @@ int main(int argc, char *argv[])
         }
         std::this_thread::sleep_for(std::chrono::seconds(1));
 
-        // 步骤4: 末端进刀（向下）
-        RCLCPP_INFO(node->get_logger(), "[步骤4/5] 末端进刀");
+        // 步骤4: 末端进刀（沿末端坐标系Z轴向前 -10cm）
+        RCLCPP_INFO(node->get_logger(), "[步骤4/5] 末端进刀（沿末端坐标系Z轴）");
         current_pose = move_group->getCurrentPose().pose;
         std::vector<geometry_msgs::msg::Pose> waypoints2;
-        target_pose = current_pose;
-        target_pose.position.z -= 0.05;
+        target_pose = moveAlongToolZ(current_pose, -0.10); // 沿末端Z轴负方向移动10cm
         waypoints2.push_back(target_pose);
         if (!executeCartesianPath(waypoints2))
         {
@@ -184,12 +210,11 @@ int main(int argc, char *argv[])
         }
         std::this_thread::sleep_for(std::chrono::seconds(1));
 
-        // 步骤5: 末端退刀（向上）
-        RCLCPP_INFO(node->get_logger(), "[步骤5/5] 末端退刀");
+        // 步骤5: 末端退刀（沿末端坐标系Z轴向后 +10cm）
+        RCLCPP_INFO(node->get_logger(), "[步骤5/5] 末端退刀（沿末端坐标系Z轴）");
         current_pose = move_group->getCurrentPose().pose;
         std::vector<geometry_msgs::msg::Pose> waypoints3;
-        target_pose = current_pose;
-        target_pose.position.z += 0.05;
+        target_pose = moveAlongToolZ(current_pose, 0.10); // 沿末端Z轴正方向移动10cm
         waypoints3.push_back(target_pose);
         if (!executeCartesianPath(waypoints3))
         {

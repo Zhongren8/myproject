@@ -12,6 +12,8 @@ find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_visual_tools REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 
 # 编译MoveIt2控制节点
 add_executable(moveit_control_node src/moveit_control_node.cpp)
@@ -21,6 +23,8 @@ ament_target_dependencies(moveit_control_node
   moveit_visual_tools
   moveit_core
   geometry_msgs
+  tf2
+  tf2_geometry_msgs
 )
 
 # 安装可执行文件
