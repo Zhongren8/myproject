@@ -4,20 +4,12 @@
 """
 AUBO i10 MoveIt2控制节点启动文件
 
-本启动文件启动我们的C++控制节点。
-
-【推荐启动方式】
-
-终端1: 启动完整仿真环境
+【使用方法】
+终端1: 启动MoveIt仿真环境
   ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
 
-终端2: 启动本控制节点
-  ros2 launch aubo_i10_moveit_control demo.launch.py
-
-【说明】
-- 控制节点会自动连接到已启动的MoveGroup
-- 需要robot_description和robot_description_semantic参数
-- 这些参数由aubo_moveit_sim.launch.py提供
+终端2: 启动控制节点
+  ros2 launch aubo_i10_moveit_control moveit_control.launch.py
 """
 
 from ament_index_python.packages import get_package_share_directory
@@ -49,7 +41,7 @@ def load_yaml(package_name, file_path):
 def generate_launch_description():
     # 声明启动参数
     declared_arguments = []
-    
+
     declared_arguments.append(
         DeclareLaunchArgument(
             "aubo_type",
@@ -60,13 +52,17 @@ def generate_launch_description():
 
     aubo_type = LaunchConfiguration("aubo_type")
 
-    # Robot Description (需要传递给控制节点)
+    # Robot Description
     robot_description_content = Command(
         [
             PathJoinSubstitution([FindExecutable(name="xacro")]),
             " ",
             PathJoinSubstitution(
-                [FindPackageShare("aubo_description"), "urdf/xacro/inc/", "aubo_ros2.xacro"]
+                [
+                    FindPackageShare("aubo_description"),
+                    "urdf/xacro/inc/",
+                    "aubo_ros2.xacro",
+                ]
             ),
             " ",
             "prefix:=",
@@ -96,7 +92,9 @@ def generate_launch_description():
         ]
     )
     robot_description_semantic = {
-        "robot_description_semantic": ParameterValue(robot_description_semantic_content, value_type=str)
+        "robot_description_semantic": ParameterValue(
+            robot_description_semantic_content, value_type=str
+        )
     }
 
     # Kinematics
@@ -104,28 +102,16 @@ def generate_launch_description():
 
     # Joint Limits
     joint_limits_yaml = {
-        "robot_description_planning": load_yaml("aubo_moveit_config", "config/joint_limits.yaml")
+        "robot_description_planning": load_yaml(
+            "aubo_moveit_config", "config/joint_limits.yaml"
+        )
     }
 
-    # 启动我们的MoveIt控制节点
+    # 启动控制节点
     moveit_control_node = Node(
         package="aubo_i10_moveit_control",
         executable="moveit_control_node",
         name="moveit_control_node",
-        output="screen",
-        parameters=[
-            robot_description,
-            robot_description_semantic,
-            kinematics_yaml,
-            joint_limits_yaml,
-        ],
-    )
-
-    # 启动测试运动节点
-    moveit_test_motion_node = Node(
-        package="aubo_i10_moveit_control",
-        executable="moveit_test_motion",
-        name="moveit_test_motion",
         output="screen",
         parameters=[
             robot_description,

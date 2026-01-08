@@ -1,216 +1,208 @@
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
-#include <moveit/planning_scene_interface/planning_scene_interface.h>
 #include <moveit_visual_tools/moveit_visual_tools.h>
 
-class MoveItControlNode : public rclcpp::Node
+// 全局变量
+std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group;
+std::shared_ptr<moveit_visual_tools::MoveItVisualTools> visual_tools;
+std::shared_ptr<rclcpp::Node> node;
+
+// 可视化规划结果
+void visualizePlan(const moveit::planning_interface::MoveGroupInterface::Plan &plan)
 {
-public:
-    MoveItControlNode() : Node("moveit_control_node")
+    if (visual_tools)
     {
-        RCLCPP_INFO(this->get_logger(), "MoveIt2 控制节点启动中...");
+        visual_tools->deleteAllMarkers();
+        visual_tools->publishTrajectoryLine(
+            plan.trajectory_,
+            move_group->getRobotModel()->getJointModelGroup(move_group->getName()));
+        visual_tools->trigger();
+    }
+}
+
+// 移动到命名位置
+bool moveToNamedTarget(const std::string &target_name)
+{
+    RCLCPP_INFO(node->get_logger(), "→ 移动到命名位置: %s", target_name.c_str());
+    move_group->setNamedTarget(target_name);
+
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    bool success = (move_group->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS);
+
+    if (success)
+    {
+        visualizePlan(plan);
+        move_group->execute(plan);
+        RCLCPP_INFO(node->get_logger(), "✓ 移动完成");
+        return true;
     }
 
-    void initialize()
+    RCLCPP_ERROR(node->get_logger(), "✗ 规划失败");
+    return false;
+}
+
+// 移动到指定关节位置
+bool moveToJointPositions(const std::vector<double> &joint_positions)
+{
+    RCLCPP_INFO(node->get_logger(), "→ 移动到指定关节位置");
+    move_group->setJointValueTarget(joint_positions);
+
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    bool success = (move_group->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS);
+
+    if (success)
     {
-        // 等待MoveGroup服务就绪
-        std::this_thread::sleep_for(std::chrono::seconds(2));
-
-        try
-        {
-            // 初始化MoveGroup接口 - 使用manipulator作为规划组
-            move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
-                shared_from_this(), "manipulator");
-
-            // 设置规划参数
-            move_group_->setPlanningTime(10.0);
-            move_group_->setMaxVelocityScalingFactor(0.1);
-            move_group_->setMaxAccelerationScalingFactor(0.1);
-
-            // 获取机器人信息
-            const auto &joint_names = move_group_->getJointNames();
-            const auto &link_names = move_group_->getLinkNames();
-
-            RCLCPP_INFO(this->get_logger(), "======== 机器人信息 ========");
-            RCLCPP_INFO(this->get_logger(), "规划组: %s", move_group_->getName().c_str());
-            RCLCPP_INFO(this->get_logger(), "参考坐标系: %s",
-                        move_group_->getPlanningFrame().c_str());
-            RCLCPP_INFO(this->get_logger(), "末端执行器坐标系: %s",
-                        move_group_->getEndEffectorLink().c_str());
-
-            RCLCPP_INFO(this->get_logger(), "关节数量: %zu", joint_names.size());
-            for (size_t i = 0; i < joint_names.size(); ++i)
-            {
-                RCLCPP_INFO(this->get_logger(), "  关节 %zu: %s", i, joint_names[i].c_str());
-            }
-
-            // 初始化Visual Tools用于RViz可视化
-            visual_tools_ = std::make_shared<moveit_visual_tools::MoveItVisualTools>(
-                shared_from_this(),
-                "base_link",
-                "moveit_visual_markers",
-                move_group_->getRobotModel());
-
-            visual_tools_->deleteAllMarkers();
-            visual_tools_->loadRemoteControl();
-
-            RCLCPP_INFO(this->get_logger(), "MoveIt2 控制节点已就绪");
-            RCLCPP_INFO(this->get_logger(), "可以通过服务或话题发送运动命令");
-        }
-        catch (const std::exception &e)
-        {
-            RCLCPP_ERROR(this->get_logger(), "初始化失败: %s", e.what());
-            rclcpp::shutdown();
-        }
+        visualizePlan(plan);
+        move_group->execute(plan);
+        RCLCPP_INFO(node->get_logger(), "✓ 移动完成");
+        return true;
     }
 
-    // 移动到命名位置
-    bool moveToNamedTarget(const std::string &target_name)
+    RCLCPP_ERROR(node->get_logger(), "✗ 规划失败");
+    return false;
+}
+
+// 执行笛卡尔路径
+bool executeCartesianPath(const std::vector<geometry_msgs::msg::Pose> &waypoints)
+{
+    RCLCPP_INFO(node->get_logger(), "→ 规划笛卡尔路径 (%zu 个路径点)", waypoints.size());
+
+    moveit_msgs::msg::RobotTrajectory trajectory;
+    double fraction = move_group->computeCartesianPath(waypoints, 0.01, 0.0, trajectory);
+
+    RCLCPP_INFO(node->get_logger(), "→ 路径规划完成度: %.1f%%", fraction * 100.0);
+
+    if (fraction > 0.9)
     {
-        RCLCPP_INFO(this->get_logger(), "移动到命名位置: %s", target_name.c_str());
-
-        move_group_->setNamedTarget(target_name);
-
         moveit::planning_interface::MoveGroupInterface::Plan plan;
-        bool success = (move_group_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS);
-
-        if (success)
-        {
-            RCLCPP_INFO(this->get_logger(), "规划成功，开始执行...");
-            move_group_->execute(plan);
-            RCLCPP_INFO(this->get_logger(), "执行完成");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(this->get_logger(), "规划失败");
-            return false;
-        }
+        plan.trajectory_ = trajectory;
+        move_group->execute(plan);
+        RCLCPP_INFO(node->get_logger(), "✓ 路径执行完成");
+        return true;
     }
 
-    // 移动到指定关节位置
-    bool moveToJointPositions(const std::vector<double> &joint_positions)
-    {
-        RCLCPP_INFO(this->get_logger(), "移动到指定关节位置");
-
-        move_group_->setJointValueTarget(joint_positions);
-
-        moveit::planning_interface::MoveGroupInterface::Plan plan;
-        bool success = (move_group_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS);
-
-        if (success)
-        {
-            RCLCPP_INFO(this->get_logger(), "规划成功，开始执行...");
-            visualizePlan(plan);
-            move_group_->execute(plan);
-            RCLCPP_INFO(this->get_logger(), "执行完成");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(this->get_logger(), "规划失败");
-            return false;
-        }
-    }
-
-    // 移动到指定笛卡尔位置
-    bool moveToPose(const geometry_msgs::msg::Pose &target_pose)
-    {
-        RCLCPP_INFO(this->get_logger(), "移动到笛卡尔位置");
-
-        move_group_->setPoseTarget(target_pose);
-
-        moveit::planning_interface::MoveGroupInterface::Plan plan;
-        bool success = (move_group_->plan(plan) == moveit::core::MoveItErrorCode::SUCCESS);
-
-        if (success)
-        {
-            RCLCPP_INFO(this->get_logger(), "规划成功，开始执行...");
-            visualizePlan(plan);
-            move_group_->execute(plan);
-            RCLCPP_INFO(this->get_logger(), "执行完成");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(this->get_logger(), "规划失败");
-            return false;
-        }
-    }
-
-    // 执行笛卡尔路径规划
-    bool executeCartesianPath(const std::vector<geometry_msgs::msg::Pose> &waypoints,
-                              double eef_step = 0.01, double jump_threshold = 0.0)
-    {
-        RCLCPP_INFO(this->get_logger(), "规划笛卡尔路径，包含 %zu 个路径点", waypoints.size());
-
-        moveit_msgs::msg::RobotTrajectory trajectory;
-        double fraction = move_group_->computeCartesianPath(
-            waypoints, eef_step, jump_threshold, trajectory);
-
-        RCLCPP_INFO(this->get_logger(), "笛卡尔路径规划完成度: %.2f%%", fraction * 100.0);
-
-        if (fraction > 0.9)
-        { // 如果完成度超过90%
-            moveit::planning_interface::MoveGroupInterface::Plan plan;
-            plan.trajectory_ = trajectory;
-
-            RCLCPP_INFO(this->get_logger(), "开始执行笛卡尔路径...");
-            move_group_->execute(plan);
-            RCLCPP_INFO(this->get_logger(), "执行完成");
-            return true;
-        }
-        else
-        {
-            RCLCPP_WARN(this->get_logger(), "笛卡尔路径规划不完整，取消执行");
-            return false;
-        }
-    }
-
-    // 获取当前末端位姿
-    geometry_msgs::msg::Pose getCurrentPose()
-    {
-        return move_group_->getCurrentPose().pose;
-    }
-
-    // 获取当前关节位置
-    std::vector<double> getCurrentJointValues()
-    {
-        return move_group_->getCurrentJointValues();
-    }
-
-private:
-    void visualizePlan(const moveit::planning_interface::MoveGroupInterface::Plan &plan)
-    {
-        if (visual_tools_)
-        {
-            visual_tools_->deleteAllMarkers();
-            visual_tools_->publishTrajectoryLine(
-                plan.trajectory_,
-                move_group_->getRobotModel()->getJointModelGroup(move_group_->getName()));
-            visual_tools_->trigger();
-        }
-    }
-
-    std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
-    std::shared_ptr<moveit_visual_tools::MoveItVisualTools> visual_tools_;
-};
+    RCLCPP_WARN(node->get_logger(), "✗ 路径规划不完整，取消执行");
+    return false;
+}
 
 int main(int argc, char *argv[])
 {
     rclcpp::init(argc, argv);
 
-    auto node = std::make_shared<MoveItControlNode>();
-    // 初始化MoveIt接口（必须在shared_ptr创建后调用）
-    node->initialize();
-    // 创建多线程执行器
-    rclcpp::executors::MultiThreadedExecutor executor;
-    executor.add_node(node);
+    // 创建节点
+    node = std::make_shared<rclcpp::Node>("moveit_control_node");
+    RCLCPP_INFO(node->get_logger(), "MoveIt2 控制节点启动...");
 
-    RCLCPP_INFO(node->get_logger(), "节点运行中，按 Ctrl+C 退出");
-    executor.spin();
+    // 等待MoveGroup服务就绪
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+
+    // 初始化MoveGroup接口
+    move_group = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node, "manipulator");
+    move_group->setPlanningTime(10.0);
+    move_group->setMaxVelocityScalingFactor(0.3);
+    move_group->setMaxAccelerationScalingFactor(0.3);
+
+    // 初始化可视化工具
+    visual_tools = std::make_shared<moveit_visual_tools::MoveItVisualTools>(
+        node, "base_link", "moveit_visual_markers", move_group->getRobotModel());
+    visual_tools->deleteAllMarkers();
+    visual_tools->loadRemoteControl();
+
+    RCLCPP_INFO(node->get_logger(), "======== 机器人信息 ========");
+    RCLCPP_INFO(node->get_logger(), "规划组: %s", move_group->getName().c_str());
+    RCLCPP_INFO(node->get_logger(), "参考坐标系: %s", move_group->getPlanningFrame().c_str());
+    RCLCPP_INFO(node->get_logger(), "末端执行器: %s", move_group->getEndEffectorLink().c_str());
+    RCLCPP_INFO(node->get_logger(), "============================\n");
+
+    // 启动后台spin线程
+    std::thread spin_thread([&]()
+                            { rclcpp::spin(node); });
+
+    // 等待一下确保一切就绪
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+
+    // 流水式循环执行
+    int cycle_count = 0;
+    while (rclcpp::ok())
+    {
+        cycle_count++;
+        RCLCPP_INFO(node->get_logger(), "\n======== 第 %d 次循环 ========", cycle_count);
+
+        // 步骤1: 回到初始位姿
+        RCLCPP_INFO(node->get_logger(), "[步骤1/5] 回到初始位姿 (home)");
+        if (!moveToNamedTarget("home"))
+        {
+            RCLCPP_ERROR(node->get_logger(), "回到初始位姿失败");
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤2: 关节空间移动
+        RCLCPP_INFO(node->get_logger(), "[步骤2/5] 关节空间移动");
+        std::vector<double> joint_positions = move_group->getCurrentJointValues();
+        if (joint_positions.size() >= 6)
+        {
+            joint_positions[0] += 0.5;
+            joint_positions[1] -= 0.3;
+            joint_positions[2] += 0.4;
+        }
+        if (!moveToJointPositions(joint_positions))
+        {
+            RCLCPP_ERROR(node->get_logger(), "关节空间移动失败");
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤3: 笛卡尔空间移动
+        RCLCPP_INFO(node->get_logger(), "[步骤3/5] 笛卡尔空间移动");
+        geometry_msgs::msg::Pose current_pose = move_group->getCurrentPose().pose;
+        std::vector<geometry_msgs::msg::Pose> waypoints1;
+        geometry_msgs::msg::Pose target_pose = current_pose;
+        target_pose.position.x += 0.1;
+        waypoints1.push_back(target_pose);
+        target_pose.position.y += 0.1;
+        waypoints1.push_back(target_pose);
+        if (!executeCartesianPath(waypoints1))
+        {
+            RCLCPP_ERROR(node->get_logger(), "笛卡尔空间移动失败");
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤4: 末端进刀（向下）
+        RCLCPP_INFO(node->get_logger(), "[步骤4/5] 末端进刀");
+        current_pose = move_group->getCurrentPose().pose;
+        std::vector<geometry_msgs::msg::Pose> waypoints2;
+        target_pose = current_pose;
+        target_pose.position.z -= 0.05;
+        waypoints2.push_back(target_pose);
+        if (!executeCartesianPath(waypoints2))
+        {
+            RCLCPP_ERROR(node->get_logger(), "末端进刀失败");
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤5: 末端退刀（向上）
+        RCLCPP_INFO(node->get_logger(), "[步骤5/5] 末端退刀");
+        current_pose = move_group->getCurrentPose().pose;
+        std::vector<geometry_msgs::msg::Pose> waypoints3;
+        target_pose = current_pose;
+        target_pose.position.z += 0.05;
+        waypoints3.push_back(target_pose);
+        if (!executeCartesianPath(waypoints3))
+        {
+            RCLCPP_ERROR(node->get_logger(), "末端退刀失败");
+            continue;
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        RCLCPP_INFO(node->get_logger(), "======== 第 %d 次循环完成 ========\n", cycle_count);
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+    }
 
     rclcpp::shutdown();
+    spin_thread.join();
     return 0;
 }

@@ -13,15 +13,7 @@
   <depend>moveit_ros_planning_interface</depend>
   <depend>moveit_visual_tools</depend>
   <depend>moveit_core</depend>
-  <depend>moveit_msgs</depend>
   <depend>geometry_msgs</depend>
-  <depend>std_msgs</depend>
-  <depend>sensor_msgs</depend>
-  <depend>trajectory_msgs</depend>
-  <depend>control_msgs</depend>
-  <depend>controller_manager</depend>
-  <depend>ros2_control</depend>
-  <depend>ros2_controllers</depend>
   <depend>aubo_description</depend>
   <depend>aubo_moveit_config</depend>
 

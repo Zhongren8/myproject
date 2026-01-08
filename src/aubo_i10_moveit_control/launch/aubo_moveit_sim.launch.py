@@ -57,7 +57,7 @@ def load_yaml(package_name, file_path):
 def generate_launch_description():
     # 声明参数
     declared_arguments = []
-    
+
     declared_arguments.append(
         DeclareLaunchArgument(
             "aubo_type",
@@ -65,7 +65,7 @@ def generate_launch_description():
             description="机器人型号",
         )
     )
-    
+
     declared_arguments.append(
         DeclareLaunchArgument(
             "use_fake_hardware",
@@ -73,7 +73,7 @@ def generate_launch_description():
             description="使用虚拟硬件进行仿真",
         )
     )
-    
+
     declared_arguments.append(
         DeclareLaunchArgument(
             "robot_ip",
@@ -88,14 +88,18 @@ def generate_launch_description():
     robot_ip = LaunchConfiguration("robot_ip")
 
     # ============ 第一部分：ROS2 Control ============
-    
+
     # Robot Description
     robot_description_content = Command(
         [
             PathJoinSubstitution([FindExecutable(name="xacro")]),
             " ",
             PathJoinSubstitution(
-                [FindPackageShare("aubo_description"), "urdf/xacro/inc/", "aubo_ros2.xacro"]
+                [
+                    FindPackageShare("aubo_description"),
+                    "urdf/xacro/inc/",
+                    "aubo_ros2.xacro",
+                ]
             ),
             " ",
             "prefix:=",
@@ -156,7 +160,7 @@ def generate_launch_description():
     )
 
     # ============ 第二部分：MoveIt2 ============
-    
+
     # Robot Description Semantic (SRDF)
     robot_description_semantic_content = Command(
         [
@@ -168,7 +172,9 @@ def generate_launch_description():
         ]
     )
     robot_description_semantic = {
-        "robot_description_semantic": ParameterValue(robot_description_semantic_content, value_type=str)
+        "robot_description_semantic": ParameterValue(
+            robot_description_semantic_content, value_type=str
+        )
     }
 
     # Kinematics
@@ -176,7 +182,9 @@ def generate_launch_description():
 
     # Joint Limits
     joint_limits_yaml = {
-        "robot_description_planning": load_yaml("aubo_moveit_config", "config/joint_limits.yaml")
+        "robot_description_planning": load_yaml(
+            "aubo_moveit_config", "config/joint_limits.yaml"
+        )
     }
 
     # Planning Pipeline
@@ -192,7 +200,9 @@ def generate_launch_description():
     ompl_planning_pipeline_config["move_group"].update(ompl_planning_yaml)
 
     # Trajectory Execution
-    moveit_simple_controllers_yaml = load_yaml("aubo_moveit_config", "config/moveit_controllers.yaml")
+    moveit_simple_controllers_yaml = load_yaml(
+        "aubo_moveit_config", "config/moveit_controllers.yaml"
+    )
     moveit_controllers = {
         "moveit_simple_controller_manager": moveit_simple_controllers_yaml,
         "moveit_controller_manager": "moveit_simple_controller_manager/MoveItSimpleControllerManager",
@@ -218,7 +228,7 @@ def generate_launch_description():
             "publish_planning_scene_topic": "/move_group/publish_planning_scene",
             "monitored_planning_scene_topic": "/move_group/monitored_planning_scene",
             "wait_for_initial_state_timeout": 10.0,
-        }
+        },
     }
 
     # MoveGroup Node
@@ -242,7 +252,7 @@ def generate_launch_description():
     rviz_config_file = PathJoinSubstitution(
         [FindPackageShare("aubo_moveit_config"), "config", "view_robot.rviz"]
     )
-    
+
     rviz_node = Node(
         package="rviz2",
         executable="rviz2",
@@ -272,7 +282,7 @@ def generate_launch_description():
         period=3.0,
         actions=[move_group_node],
     )
-    
+
     # 延迟启动RViz（等待MoveGroup启动）
     delayed_rviz = TimerAction(
         period=5.0,
