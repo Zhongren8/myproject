@@ -5,57 +5,107 @@
 AUBO i10 MoveIt2控制节点启动文件
 
 本启动文件启动我们的C++控制节点。
-官方的MoveIt2环境应该通过以下命令分别启动：
 
-【完整的3终端启动流程】
+【推荐启动方式】
 
-终端1: 启动ROS2 Control + 虚拟硬件（仿真模式）
-  ros2 launch aubo_ros2_driver aubo_control.launch.py \\
-      aubo_type:=aubo_i10 \\
-      use_fake_hardware:=true \\
-      launch_rviz:=true
+终端1: 启动完整仿真环境
+  ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
 
-终端2: 启动MoveIt2规划服务
-  ros2 launch aubo_moveit_config aubo_moveit.launch.py \\
-      aubo_type:=aubo_i10
-
-终端3: 启动本控制节点
+终端2: 启动本控制节点
   ros2 launch aubo_i10_moveit_control demo.launch.py
 
 【说明】
-- 第1步启动虚拟机械臂硬件接口（fake_hardware），发布关节状态
-- 第2步启动MoveIt2规划和RViz可视化
-- 第3步启动我们的控制节点（交互式或自动测试）
-
-【真实机械臂模式】
-如果要连接真实机械臂，第1步改为：
-  ros2 launch aubo_ros2_driver aubo_control.launch.py \\
-      aubo_type:=aubo_i10 \\
-      robot_ip:=<机械臂IP> \\
-      use_fake_hardware:=false \\
-      launch_rviz:=true
+- 控制节点会自动连接到已启动的MoveGroup
+- 需要robot_description和robot_description_semantic参数
+- 这些参数由aubo_moveit_sim.launch.py提供
 """
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import (
+    Command,
+    FindExecutable,
+    LaunchConfiguration,
+    PathJoinSubstitution,
+)
 from launch_ros.actions import Node
+from launch_ros.substitutions import FindPackageShare
+from launch_ros.parameter_descriptions import ParameterValue
+import os
+import yaml
+
+
+def load_yaml(package_name, file_path):
+    package_path = get_package_share_directory(package_name)
+    absolute_file_path = os.path.join(package_path, file_path)
+    try:
+        with open(absolute_file_path, "r") as file:
+            return yaml.safe_load(file)
+    except EnvironmentError:
+        return None
 
 
 def generate_launch_description():
-
     # 声明启动参数
     declared_arguments = []
-
+    
     declared_arguments.append(
         DeclareLaunchArgument(
-            "control_node_only",
-            default_value="false",
-            description="仅启动控制节点（不启动测试节点）",
+            "aubo_type",
+            default_value="aubo_i10",
+            description="机器人型号",
         )
     )
 
-    control_node_only = LaunchConfiguration("control_node_only")
+    aubo_type = LaunchConfiguration("aubo_type")
+
+    # Robot Description (需要传递给控制节点)
+    robot_description_content = Command(
+        [
+            PathJoinSubstitution([FindExecutable(name="xacro")]),
+            " ",
+            PathJoinSubstitution(
+                [FindPackageShare("aubo_description"), "urdf/xacro/inc/", "aubo_ros2.xacro"]
+            ),
+            " ",
+            "prefix:=",
+            '""',
+            " ",
+            "use_fake_hardware:=true",
+            " ",
+            "fake_sensor_commands:=false",
+            " ",
+            "robot_ip:=192.168.1.100",
+            " ",
+            "aubo_type:=",
+            aubo_type,
+            " ",
+        ]
+    )
+    robot_description = {"robot_description": robot_description_content}
+
+    # Robot Description Semantic (SRDF)
+    robot_description_semantic_content = Command(
+        [
+            PathJoinSubstitution([FindExecutable(name="xacro")]),
+            " ",
+            PathJoinSubstitution(
+                [FindPackageShare("aubo_moveit_config"), "config", "aubo_robot.srdf"]
+            ),
+        ]
+    )
+    robot_description_semantic = {
+        "robot_description_semantic": ParameterValue(robot_description_semantic_content, value_type=str)
+    }
+
+    # Kinematics
+    kinematics_yaml = load_yaml("aubo_moveit_config", "config/kinematics.yaml")
+
+    # Joint Limits
+    joint_limits_yaml = {
+        "robot_description_planning": load_yaml("aubo_moveit_config", "config/joint_limits.yaml")
+    }
 
     # 启动我们的MoveIt控制节点
     moveit_control_node = Node(
@@ -63,6 +113,12 @@ def generate_launch_description():
         executable="moveit_control_node",
         name="moveit_control_node",
         output="screen",
+        parameters=[
+            robot_description,
+            robot_description_semantic,
+            kinematics_yaml,
+            joint_limits_yaml,
+        ],
     )
 
     # 启动测试运动节点
@@ -71,9 +127,14 @@ def generate_launch_description():
         executable="moveit_test_motion",
         name="moveit_test_motion",
         output="screen",
+        parameters=[
+            robot_description,
+            robot_description_semantic,
+            kinematics_yaml,
+            joint_limits_yaml,
+        ],
     )
 
-    # 根据参数选择启动哪些节点
     nodes_to_start = [moveit_control_node]
 
     return LaunchDescription(declared_arguments + nodes_to_start)

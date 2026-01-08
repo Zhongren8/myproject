@@ -63,46 +63,75 @@ source install/setup.bash
 
 ### 2. 启动仿真环境
 
-官方提供了完整的仿真支持，使用ROS2 Control的fake hardware功能。
+#### 🎯 方式1：一键启动（推荐，最简单）⭐
 
-#### 方式1：使用官方驱动包启动（推荐）
+我们提供了合并的launch文件，一次性启动所有组件。
 
-**终端1 - 启动ROS2 Control + MoveIt2**:
+**终端1 - 启动完整仿真环境**：
+```bash
+cd /home/xuhongwei/AUBO_i10
+source install/setup.bash
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
+```
+
+这将自动启动：
+- ✅ ROS2 Control Node（fake hardware模式）
+- ✅ Joint State Broadcaster（发布关节状态）
+- ✅ Joint Trajectory Controller（执行轨迹）
+- ✅ Robot State Publisher（发布TF）
+- ✅ MoveGroup（运动规划服务）
+- ✅ RViz（带MoveIt插件的可视化界面）
+- ✅ Static TF Publisher
+
+**终端2 - 启动控制节点**：
+```bash
+source install/setup.bash
+ros2 launch aubo_i10_moveit_control demo.launch.py
+```
+
+#### 方式2：分步启动（使用官方launch文件）
+
+如果需要更细粒度的控制，可以分步启动：
+
+**终端1 - 启动ROS2 Control**:
 ```bash
 cd /home/xuhongwei/AUBO_i10
 source install/setup.bash
 ros2 launch aubo_ros2_driver aubo_control.launch.py \
     aubo_type:=aubo_i10 \
     use_fake_hardware:=true \
-    launch_rviz:=true
+    launch_rviz:=false
 ```
 
-这将启动：
-- ROS2 Control Node（fake hardware模式）
-- Joint State Broadcaster
-- Joint Trajectory Controller
-- Robot State Publisher
-- RViz可视化
-
-然后在**终端2**启动MoveGroup：
+**终端2 - 启动MoveIt2**:
 ```bash
-cd /home/xuhongwei/AUBO_i10
 source install/setup.bash
 ros2 launch aubo_moveit_config aubo_moveit.launch.py aubo_type:=aubo_i10
 ```
 
-#### 方式2：仅启动MoveIt2（需要连接真实机械臂）
-
-如果要连接真实机械臂，使用：
+**终端3 - 启动控制节点**:
 ```bash
 source install/setup.bash
-ros2 launch aubo_ros2_driver aubo_control.launch.py \
-    aubo_type:=aubo_i10 \
-    robot_ip:=<机械臂IP地址> \
-    use_fake_hardware:=false
+ros2 launch aubo_i10_moveit_control demo.launch.py
 ```
 
-### 3. 启动控制节点（终端3）
+#### 方式3：连接真实机械臂
+
+如果要连接真实机械臂：
+```bash
+# 终端1
+source install/setup.bash
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py \
+    aubo_type:=aubo_i10 \
+    use_fake_hardware:=false \
+    robot_ip:=<机械臂IP地址>
+
+# 终端2
+source install/setup.bash
+ros2 launch aubo_i10_moveit_control demo.launch.py
+```
+
+### 3. 控制节点说明
 
 #### 方式A：交互式控制
 
@@ -164,20 +193,68 @@ move_group->move();
 详细API文档请查看 [aubo_i10_moveit_control/README.md](src/aubo_i10_moveit_control/README.md)
 
 ## 🔧 常用命令
-
+推荐的2终端启动流程（使用合并launch）
+### 编译相关
 ```bash
+# 编译所有包
+cd /home/xuhongwei/AUBO_i10
+colcon build
+
 # 编译指定包
 colcon build --packages-select aubo_i10_moveit_control
-
-# 编译所有包
-colcon build
 
 # 清理编译缓存
 rm -rf build install log
 
+# 加载环境变量
+source install/setup.bash
+```
+
+### 调试命令
+```bash
 # 查看话题列表
 ros2 topic list
 
+# 查看关节状态（应该有数据）
+ros2 topic echo /joint_states
+
+# 查看MoveGroup状态
+ros2 topic echo /move_group/status
+
+# 查看控制器列表
+ros2 control list_controllers
+
+# 查看控制器状态（应该显示active）
+ros2 control list_hardware_interfaces
+
+# 查看TF树
+ros2 run tf2_tools view_frames
+
+# 查看计算图
+rqt_graph
+```
+
+### 快速启动命令
+```bash
+# 一键启动仿真（推荐）
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
+
+# 启动控制节点
+ros2 launch aubo_i10_moveit_control demo.launch.py
+
+# 或者单独运行某个节点
+ros2 run aubo_i10_moveit_control moveit_control_node
+ros2 run aubo_i10_moveit_control moveit_test_motionh.py)
+└─> 启动虚拟机械臂硬件接口
+    └─> 发布 /joint_states
+    └─> 启动 joint_trajectory_controller
+
+终端2: MoveIt2 + RViz (aubo_moveit.launch.py)
+└─> 启动运动规划服务
+    └─> 订阅 /joint_states
+    └─> 连接控制器执行轨迹
+
+终端3: 自定义控制节点 (demo.launch.py)
 # 查看关节状态（应该有数据）
 ros2 topic echo /joint_states
 

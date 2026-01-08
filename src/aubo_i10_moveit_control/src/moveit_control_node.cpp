@@ -10,15 +10,18 @@ public:
     MoveItControlNode() : Node("moveit_control_node")
     {
         RCLCPP_INFO(this->get_logger(), "MoveIt2 控制节点启动中...");
+    }
 
+    void initialize()
+    {
         // 等待MoveGroup服务就绪
         std::this_thread::sleep_for(std::chrono::seconds(2));
 
         try
         {
-            // 初始化MoveGroup接口 - 使用aubo_manipulator作为规划组
+            // 初始化MoveGroup接口 - 使用manipulator作为规划组
             move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
-                shared_from_this(), "aubo_manipulator");
+                shared_from_this(), "manipulator");
 
             // 设置规划参数
             move_group_->setPlanningTime(10.0);
@@ -199,7 +202,8 @@ int main(int argc, char *argv[])
     rclcpp::init(argc, argv);
 
     auto node = std::make_shared<MoveItControlNode>();
-
+    // 初始化MoveIt接口（必须在shared_ptr创建后调用）
+    node->initialize();
     // 创建多线程执行器
     rclcpp::executors::MultiThreadedExecutor executor;
     executor.add_node(node);

@@ -12,7 +12,10 @@ public:
     MoveItTestMotion() : Node("moveit_test_motion")
     {
         RCLCPP_INFO(this->get_logger(), "MoveIt2 测试运动节点启动中...");
+    }
 
+    void initialize()
+    {
         // 等待MoveGroup服务就绪
         std::this_thread::sleep_for(3s);
 
@@ -20,7 +23,7 @@ public:
         {
             // 初始化MoveGroup接口
             move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
-                shared_from_this(), "aubo_manipulator");
+                shared_from_this(), "manipulator");
 
             move_group_->setPlanningTime(10.0);
             move_group_->setMaxVelocityScalingFactor(0.2);
@@ -218,6 +221,9 @@ int main(int argc, char *argv[])
     rclcpp::init(argc, argv);
 
     auto node = std::make_shared<MoveItTestMotion>();
+
+    // 初始化MoveIt接口（必须在shared_ptr创建后调用）
+    node->initialize();
 
     rclcpp::executors::MultiThreadedExecutor executor;
     executor.add_node(node);
