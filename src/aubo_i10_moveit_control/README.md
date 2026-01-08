@@ -1,253 +1,223 @@
 # AUBO i10 MoveIt2 机械臂仿真控制包
 
-这是一个基于**MoveIt2**框架的AUBO i10机械臂仿真控制包，完全使用C++实现，提供完整的运动规划和控制功能。
+这是一个基于**MoveIt2**框架的AUBO i10机械臂仿真控制包，完全使用C++实现。本包只包含MoveIt2控制节点的实现，所有的机器人模型描述、运动学配置等都直接使用官方的`aubo_description`和`aubo_moveit_config`包。
 
-## 🎯 功能特性
+## 🎯 核心特性
 
 - ✅ 基于MoveIt2的运动规划框架
 - ✅ 支持关节空间运动规划
-- ✅ 支持笛卡尔空间运动规划
+- ✅ 支持笛卡尔空间运动规划  
 - ✅ 支持笛卡尔路径规划
-- ✅ 集成ROS2 Control框架
-- ✅ RViz可视化支持
-- ✅ OMPL运动规划器集成
-- ✅ 纯C++实现
+- ✅ 纯C++实现，易于扩展
+- ✅ 直接调用MoveIt2 API
+- ✅ 包含交互式控制和自动化测试示例
 
 ## 📦 软件依赖
 
-本包已经帮你安装了以下依赖：
+本包依赖于以下官方包：
 
-- ROS2 Humble
-- MoveIt2
-- ROS2 Control
-- ROS2 Controllers
-- OMPL (Open Motion Planning Library)
-- 相关插件和工具
+- `aubo_description` - 机器人URDF模型
+- `aubo_moveit_config` - MoveIt2配置（SRDF、运动学、规划器配置等）
+- `moveit_ros_planning_interface` - MoveIt2核心接口
+- `moveit_visual_tools` - 可视化工具
 
 ## 📁 包结构
 
 ```
 aubo_i10_moveit_control/
-├── CMakeLists.txt
-├── package.xml
-├── README.md
-├── src/
-│   ├── moveit_control_node.cpp       # MoveIt2控制节点
-│   └── moveit_test_motion.cpp        # 测试运动节点
-├── config/
-│   ├── aubo_i10.srdf                 # 机器人语义描述
-│   ├── joint_limits.yaml             # 关节限制
-│   ├── kinematics.yaml               # 运动学配置
-│   ├── ompl_planning.yaml            # OMPL规划器配置
-│   ├── moveit_controllers.yaml       # MoveIt控制器配置
-│   ├── ros2_controllers.yaml         # ROS2控制器配置
-│   └── moveit.rviz                   # RViz配置
-└── launch/
-    ├── moveit_demo.launch.py         # MoveIt演示启动文件
-    └── test_moveit.launch.py         # 自动测试启动文件
+├── CMakeLists.txt                    # 编译配置
+├── package.xml                       # 包信息和依赖声明
+├── README.md                         # 本文件
+├── launch/
+│   └── demo.launch.py               # 启动控制节点
+└── src/
+    ├── moveit_control_node.cpp       # 交互式控制节点
+    └── moveit_test_motion.cpp        # 自动化测试节点
 ```
 
-## 🚀 编译
+## 🚀 使用方法
+
+### 前置条件
+
+确保已安装ROS2 Humble和MoveIt2（v2.5.0+）。
+
+### 3步使用流程
+
+#### 第1步：编译本包
 
 ```bash
-cd /home/xuhongwei/AUBO_i10
-colcon build --packages-select aubo_i10_moveit_control aubo_description
+cd ~/AUBO_i10
+colcon build --packages-select aubo_i10_moveit_control
 source install/setup.bash
 ```
 
-## 🎮 使用方法
-
-### 方法1: 启动MoveIt演示（交互式）
+#### 第2步：启动官方MoveIt2配置（终端1）
 
 ```bash
-source install/setup.bash
-ros2 launch aubo_i10_moveit_control moveit_demo.launch.py
+ros2 launch aubo_moveit_config aubo_moveit.launch.py aubo_type:=aubo_i10
 ```
 
 这将启动：
-- Robot State Publisher（机器人状态发布）
-- Joint State Publisher（关节状态发布）
-- ROS2 Control节点（仿真硬件接口）
-- Joint State Broadcaster（关节状态广播）
-- Joint Trajectory Controller（关节轨迹控制器）
-- MoveIt Move Group节点（运动规划核心）
-- RViz2可视化
+- RViz可视化工具
+- MoveGroup规划服务
+- ROS2 Controllers
+- 所有必要的参数服务器
 
-在RViz中可以交互式地规划和执行运动。
+#### 第3步：启动我们的控制节点（终端2）
 
-### 方法2: 启动自动测试序列
-
+**方式A - 交互式控制**:
 ```bash
-source install/setup.bash
-ros2 launch aubo_i10_moveit_control test_moveit.launch.py
+ros2 run aubo_i10_moveit_control moveit_control_node
 ```
 
-这将启动所有基础节点，并自动执行一系列预定义的测试运动：
-1. 移动到Home位置
-2. 关节空间运动测试
-3. 笛卡尔空间运动测试
-4. 笛卡尔路径规划测试（画正方形）
-5. 返回Home位置
+此节点提供交互式菜单，可以：
+- 移动到预定义位置（"home" 或 "up"）
+- 直接指定关节角度
+- 指定末端执行器目标位姿（位置+姿态）
+- 执行笛卡尔路径规划
+
+**方式B - 自动化测试**:
+```bash
+ros2 run aubo_i10_moveit_control moveit_test_motion
+```
+
+此节点自动执行6个测试场景：
+1. 移动到"home"位置
+2. 移动到"up"位置  
+3. 关节空间运动
+4. 末端执行器到达目标点
+5. 笛卡尔路径规划
+6. 完整循环运动
 
 ## 💻 编程接口
 
-### C++ MoveIt接口示例
-
-基于`moveit_control_node.cpp`，你可以在自己的代码中使用以下接口：
+### 基本使用模板
 
 ```cpp
 #include <moveit/move_group_interface/move_group_interface.h>
 
-// 创建MoveGroup接口
+// 创建MoveGroup对象（对应SRDF中的规划组）
 auto move_group = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
-    node, "aubo_manipulator");
+    node, "manipulator");  // 规划组名：manipulator
 
-// 移动到命名位置
+// 方式1: 移动到预定义位置
 move_group->setNamedTarget("home");
 move_group->move();
 
-// 移动到指定关节位置
-std::vector<double> joint_positions = {0.0, -0.5, 0.5, -0.5, 0.5, 0.0};
-move_group->setJointValueTarget(joint_positions);
+// 方式2: 设置关节目标
+std::vector<double> joint_targets = {0.5, -1.0, 1.5, 0.0, 1.57, 0.0};
+move_group->setJointValueTarget(joint_targets);
 move_group->move();
 
-// 移动到笛卡尔位置
+// 方式3: 设置末端执行器目标位姿
 geometry_msgs::msg::Pose target_pose;
-target_pose.position.x = 0.3;
-target_pose.position.y = 0.2;
+target_pose.position.x = 0.4;
+target_pose.position.y = 0.0;
 target_pose.position.z = 0.5;
 target_pose.orientation.w = 1.0;
 move_group->setPoseTarget(target_pose);
 move_group->move();
 
-// 笛卡尔路径规划
-std::vector<geometry_msgs::msg::Pose> waypoints;
-// ... 添加路径点
-moveit_msgs::msg::RobotTrajectory trajectory;
-double fraction = move_group->computeCartesianPath(
-    waypoints, 0.01, 0.0, trajectory);
+// 方式4: 获取规划但不执行
+auto plan = move_group->plan();
+if (plan.error_code_.val == moveit_msgs::msg::MoveItErrorCodes::SUCCESS) {
+    move_group->execute(plan.trajectory_);
+}
 ```
 
-## 🔧 配置说明
+### 关键参数说明
 
-### SRDF配置 (aubo_i10.srdf)
-- 定义了`aubo_manipulator`规划组
-- 定义了命名位置：`home`、`up`
-- 配置了碰撞检测对
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `manipulator` | 规划组名（来自SRDF） | - |
+| `"home"` | 预定义位置1 | - |
+| `"up"` | 预定义位置2 | - |
+| `planning_time` | 规划超时时间(秒) | 5.0 |
 
-### 运动学配置 (kinematics.yaml)
-- 使用KDL运动学求解器
-- 配置了求解器超时和精度参数
+### 可用的预定义位置（命名姿态）
 
-### OMPL配置 (ompl_planning.yaml)
-- 支持多种规划器：RRT、RRTConnect、RRTstar等
-- 默认使用RRTConnect规划器
+这些位置定义在官方的`aubo_robot.srdf`中：
 
-## 📊 支持的规划方式
+```
+- "home": 所有关节为0 (复位位置)
+- "up": 预定义的上升位置
+```
 
-1. **关节空间规划**
-   - 直接指定关节角度
-   - 快速高效
+## 📊 工作原理
 
-2. **笛卡尔空间规划**
-   - 指定末端位姿
-   - 自动进行逆运动学求解
-
-3. **笛卡尔路径规划**
-   - 沿指定路径点移动
-   - 适合需要精确路径的任务
-
-4. **命名位置**
-   - 预定义的关节配置
-   - 快速到达常用位置
-
-## 🎯 预定义位置
-
-在SRDF中定义的命名位置：
-
-- **home**: 全零位置（所有关节角度为0）
-- **up**: 竖直向上姿态
-
-你可以使用以下命令移动到这些位置：
-```cpp
-move_group->setNamedTarget("home");
-move_group->move();
+```
+┌─────────────────────────────────────────┐
+│  我们的C++节点 (moveit_control_node)   │
+│  - 调用MoveIt2 API                     │
+│  - 执行运动规划                        │
+│  - 发送轨迹命令                        │
+└────────────────┬──────────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────────────┐
+│     官方MoveGroup (aubo_moveit_config)  │
+│     - 加载URDF、SRDF                   │
+│     - 运动学求解                       │
+│     - 碰撞检测                         │
+│     - 规划器（OMPL）                   │
+└────────────────┬──────────────────────┘
+                 │
+                 ▼
+┌─────────────────────────────────────────┐
+│     ROS2 Control & Controllers          │
+│     - 执行轨迹                         │
+│     - 发送关节命令                     │
+└─────────────────────────────────────────┘
 ```
 
 ## 🐛 故障排除
 
-### 问题1: MoveGroup启动失败
+### 问题1: MoveGroup找不到规划组
+
+**错误信息**: `Could not find planning group 'manipulator'`
+
 **解决方法**:
 ```bash
-# 检查SRDF和URDF是否正确
-ros2 param get /move_group robot_description
-ros2 param get /move_group robot_description_semantic
+# 检查SRDF中的规划组名称
+grep 'group name' ~/AUBO_i10/src/aubo_ros2_driver/aubo_moveit_config/config/aubo_robot.srdf
+
+# 确保使用正确的规划组名称（默认是 "manipulator"）
 ```
 
-### 问题2: 运动学求解失败
-**原因**: 目标位姿可能超出工作空间或不可达
-**解决方法**:
-- 检查目标位置是否在机器人工作空间内
-- 调整运动学求解器超时时间
-- 尝试不同的初始关节配置
+### 问题2: 连接超时
 
-### 问题3: 规划失败
+**错误信息**: `Waiting for MoveGroup to come online`
+
+**原因**: MoveGroup还没有启动
+
+**解决方法**: 确保已运行第2步的官方MoveIt启动命令
+
+### 问题3: 运动学求解失败
+
+**原因**: 目标位置可能超出工作空间或初始配置不合理
+
+**解决方法**: 
+- 使用关节空间规划而不是笛卡尔空间
+- 调整目标位置使其在工作空间内
+- 尝试不同的初始位置
+
+### 问题4: 规划失败
+
+**原因**: 起点或终点可能存在碰撞，或规划时间不足
+
 **解决方法**:
-- 增加规划时间：`move_group->setPlanningTime(10.0)`
-- 尝试不同的规划器
+- 增加规划时间：`move_group->setPlanningTime(15.0)`
+- 使用关节空间而不是笛卡尔空间
 - 检查是否存在碰撞
+- 尝试调整目标位置
 
-### 问题4: 控制器连接失败
-**解决方法**:
-```bash
-# 检查控制器状态
-ros2 control list_controllers
+### 问题5: 编译warning
 
-# 重新加载控制器
-ros2 control load_controller joint_trajectory_controller
-ros2 control set_controller_state joint_trajectory_controller start
-```
+**警告**: `variable 'link_names' set but not used`
 
-## 📝 扩展开发
+**说明**: 这是示例代码中的无害警告，不影响功能
 
-### 添加自定义运动
-
-编辑`src/moveit_test_motion.cpp`或创建新的节点：
-
-```cpp
-#include <moveit/move_group_interface/move_group_interface.h>
-
-// 在你的节点中
-auto move_group = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
-    node, "aubo_manipulator");
-
-// 添加你的运动逻辑
-// ...
-```
-
-### 添加新的命名位置
-
-编辑`config/aubo_i10.srdf`：
-
-```xml
-<group_state name="my_position" group="aubo_manipulator">
-  <joint name="shoulder_joint" value="0.5"/>
-  <joint name="upperArm_joint" value="-1.0"/>
-  <!-- ... 其他关节 -->
-</group_state>
-```
-
-### 调整规划参数
-
-编辑`config/ompl_planning.yaml`以调整规划器参数。
-
-## 📚 参考资源
-
-- [MoveIt2官方文档](https://moveit.picknik.ai/humble/index.html)
-- [ROS2 Control文档](https://control.ros.org/)
-- [OMPL文档](https://ompl.kavrakilab.org/)
-
-## 🔍 常用命令
+## 📚 常用命令
 
 ```bash
 # 查看话题列表
@@ -260,35 +230,88 @@ ros2 topic echo /move_group/status
 ros2 topic echo /joint_states
 
 # 查看可用的规划组
-ros2 param get /move_group planning_plugin
+ros2 param get /move_group planning_groups
 
 # 查看控制器列表
 ros2 control list_controllers
+
+# 查看RViz信息
+ros2 param list | grep rviz
 ```
-
-## 📖 MoveIt2核心概念
-
-- **Planning Group**: 规划组，定义一组需要协同运动的关节
-- **End Effector**: 末端执行器，机器人手臂末端
-- **Planning Scene**: 规划场景，包含机器人和环境的完整描述
-- **Motion Planner**: 运动规划器，计算从起点到终点的路径
-- **Trajectory**: 轨迹，包含时间戳的一系列关节位置
 
 ## 🎓 学习建议
 
-1. **先运行演示**: 使用`moveit_demo.launch.py`熟悉MoveIt界面
-2. **查看测试代码**: 研究`moveit_test_motion.cpp`了解API用法
-3. **修改测试**: 修改测试运动，实验不同的运动方式
-4. **创建自己的节点**: 基于示例创建自己的机械臂控制程序
+1. **了解官方配置**: 先查看`aubo_moveit_config`中的SRDF和配置文件
+2. **在RViz中调试**: 启动MoveIt后，在RViz的MotionPlanning插件中手动测试运动
+3. **阅读示例代码**: 理解`moveit_control_node.cpp`和`moveit_test_motion.cpp`中的API用法
+4. **创建自己的节点**: 基于示例创建特定任务的控制节点
+5. **参考官方文档**: 
+   - [MoveIt2官方文档](https://moveit.picknik.ai/humble/index.html)
+   - [ROS2官方文档](https://docs.ros.org/en/humble/)
+
+## 📖 文件说明
+
+### src/moveit_control_node.cpp
+
+交互式控制节点，提供以下功能：
+- 移动到预定义位置
+- 设置关节角度后运动
+- 设置末端执行器目标位姿
+- 执行笛卡尔路径规划
+
+### src/moveit_test_motion.cpp
+
+自动化测试节点，连续执行6个测试场景来验证MoveIt2的各项功能。
+
+## 📝 扩展开发
+
+### 创建自己的控制节点
+
+以`moveit_control_node.cpp`为模板：
+
+```cpp
+#include <rclcpp/rclcpp.hpp>
+#include <moveit/move_group_interface/move_group_interface.h>
+
+class MyControlNode : public rclcpp::Node {
+public:
+    MyControlNode() : Node("my_control_node") {
+        move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(
+            this, "manipulator");
+    }
+    
+    void executeMotion() {
+        // 你的控制逻辑
+        move_group_->setNamedTarget("home");
+        move_group_->move();
+    }
+
+private:
+    std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
+};
+```
+
+### 添加新的运动函数
+
+在`package.xml`中添加依赖后，在CMakeLists.txt中编译新节点：
+
+```cmake
+add_executable(my_node src/my_node.cpp)
+ament_target_dependencies(my_node rclcpp moveit_ros_planning_interface)
+install(TARGETS my_node DESTINATION lib/${PROJECT_NAME})
+```
+
+## 🔗 相关资源
+
+- **官方AUBO驱动包**: `~/AUBO_i10/src/aubo_ros2_driver/`
+- **MoveIt2官方文档**: https://moveit.picknik.ai/humble/index.html
+- **ROS2官方文档**: https://docs.ros.org/en/humble/
+- **OMPL规划库**: https://ompl.kavrakilab.org/
 
 ## 📄 许可证
 
-Apache-2.0
+本包遵循AUBO官方驱动包的许可证。
 
-## 👤 作者
+## 👨‍💻 开发者
 
-xuhongwei
-
----
-
-**祝你使用愉快！如有问题，请查看MoveIt2官方文档或提交Issue。**
+基于AUBO ROS2驱动框架和MoveIt2框架开发。
