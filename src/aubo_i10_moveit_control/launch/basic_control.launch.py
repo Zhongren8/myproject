@@ -110,8 +110,8 @@ def generate_launch_description():
     # 启动控制节点
     moveit_control_node = Node(
         package="aubo_i10_moveit_control",
-        executable="moveit_control_node",
-        name="moveit_control_node",
+        executable="basic_control",
+        name="basic_control_node",
         output="screen",
         parameters=[
             robot_description,

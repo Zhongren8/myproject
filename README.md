@@ -2,6 +2,30 @@
 
 这是一个基于ROS2 Humble和MoveIt2的AUBO i10机械臂仿真控制工作空间，包含官方驱动包和自定义的MoveIt2控制包。
 
+## 🚀 快速实验
+
+### 基础控制演示
+```bash
+# 终端1：启动仿真环境
+cd /home/xuhongwei/AUBO_i10 && source install/setup.bash
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
+
+# 终端2：启动基础控制
+cd /home/xuhongwei/AUBO_i10 && source install/setup.bash
+ros2 launch aubo_i10_moveit_control basic_control.launch.py
+```
+
+### 轨迹跟随演示（椭圆弧）
+```bash
+# 终端1：启动仿真环境
+cd /home/xuhongwei/AUBO_i10 && source install/setup.bash
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
+
+# 终端2：启动轨迹跟随
+cd /home/xuhongwei/AUBO_i10 && source install/setup.bash
+ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
+```
+
 ## 📁 工作空间结构
 
 ```
@@ -16,13 +40,14 @@ AUBO_i10/
 │   │
 │   └── aubo_i10_moveit_control/   # 自定义MoveIt2控制包 ⭐
 │       ├── src/
-│       │   ├── moveit_control_node.cpp    # 交互式控制节点
-│       │   └── moveit_test_motion.cpp     # 自动化测试节点
+│       │   ├── basic_control.cpp          # 基础控制演示节点
+│       │   └── trajectory_following.cpp   # 轨迹跟随节点（椭圆弧）
 │       ├── launch/
-│       │   └── demo.launch.py
+│       │   ├── aubo_moveit_sim.launch.py      # 仿真环境启动
+│       │   ├── basic_control.launch.py        # 基础控制启动
+│       │   └── trajectory_following.launch.py # 轨迹跟随启动
 │       ├── package.xml
-│       ├── CMakeLists.txt
-│       └── README.md              # 详细文档
+│       └── CMakeLists.txt
 │
 ├── build/                         # 编译输出
 ├── install/                       # 安装目录
@@ -40,12 +65,12 @@ AUBO_i10/
 ### 自定义控制包功能
 - ✅ 基于MoveIt2的纯C++实现
 - ✅ 关节空间运动规划
-- ✅ 笛卡尔空间运动规划
-- ✅ 笛卡尔路径规划
-- ✅ 交互式控制接口
+- ✅ 笛卡尔空间运动（椭圆弧轨迹跟随）
+- ✅ 一键启动完整仿真环境
+- ✅ 循环运动演示（关节+笛卡尔+末端轴移动）
 - ✅ 自动化测试场景
 
-## 🚀 快速开始
+## � 详细使用说明
 
 ### 前置条件
 
@@ -63,15 +88,13 @@ source install/setup.bash
 
 ### 2. 启动仿真环境
 
-#### 🎯 方式1：一键启动（推荐，最简单）⭐
-
-我们提供了合并的launch文件，一次性启动所有组件。
+#### 🎯 推荐方式：一键启动（默认aubo_i10）⭐
 
 **终端1 - 启动完整仿真环境**：
 ```bash
 cd /home/xuhongwei/AUBO_i10
 source install/setup.bash
-ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
 ```
 
 这将自动启动：
@@ -83,75 +106,60 @@ ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i1
 - ✅ RViz（带MoveIt插件的可视化界面）
 - ✅ Static TF Publisher
 
-**终端2 - 启动控制节点**：
+**终端2 - 选择一个控制节点**：
 ```bash
 source install/setup.bash
-ros2 launch aubo_i10_moveit_control demo.launch.py
-```
+# 方式A：基础控制演示（循环运动）
+ros2 launch aubo_i10_moveit_control basic_control.launch.py
 
-#### 方式2：分步启动（使用官方launch文件）
+# 方式B：轨迹跟随演示（椭圆弧）
+ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
+```指定其他机器人型号
 
-如果需要更细粒度的控制，可以分步启动：
-
-**终端1 - 启动ROS2 Control**:
+如需使用其他型号（如aubo_i5、aubo_i20等）：
 ```bash
-cd /home/xuhongwei/AUBO_i10
-source install/setup.bash
-ros2 launch aubo_ros2_driver aubo_control.launch.py \
-    aubo_type:=aubo_i10 \
-    use_fake_hardware:=true \
-    launch_rviz:=false
+# 终端1
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i5
+
+# 终端2
+ros2 launch aubo_i10_moveit_control basic_control.launch.py aubo_type:=aubo_i5
 ```
 
-**终端2 - 启动MoveIt2**:
-```bash
-source install/setup.bash
-ros2 launch aubo_moveit_config aubo_moveit.launch.py aubo_type:=aubo_i10
-```
-
-**终端3 - 启动控制节点**:
-```bash
-source install/setup.bash
-ros2 launch aubo_i10_moveit_control demo.launch.py
-```
-
-#### 方式3：连接真实机械臂
+#### 连接真实机械臂
 
 如果要连接真实机械臂：
 ```bash
 # 终端1
-source install/setup.bash
 ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py \
-    aubo_type:=aubo_i10 \
     use_fake_hardware:=false \
     robot_ip:=<机械臂IP地址>
 
 # 终端2
-source install/setup.bash
-ros2 launch aubo_i10_moveit_control demo.launch.py
+ros2 launch aubo_i10_moveit_control basic_control.launch.py
 ```
 
-### 3. 控制节点说明
+### 3. 功能演示说明
 
-#### 方式A：交互式控制
+#### 演示A：基础控制（循环运动）
 
-```bash
-source install/setup.bash
-ros2 run aubo_i10_moveit_control moveit_control_node
-```
+自动执行以下动作序列：
+1. 移动到命名位置（home）
+2. 关节空间移动
+3. 笛卡尔空间移动（直线路径）
+4. 沿末端坐标系Z轴进刀（-10cm）
+5. 沿末端坐标系Z轴退刀（+10cm）
+6. 循环执行
 
-提供交互式菜单，支持：
-- 移动到预定义位置（home/up）
-- 指定关节角度运动
-- 指定末端执行器位姿
-- 笛卡尔路径规划
+#### 演示B：轨迹跟随（椭圆弧）
 
-#### 方式B：自动化测试
-
-```bash
-source install/setup.bash
-ros2 run aubo_i10_moveit_control moveit_test_motion
-```
+自动执行以下步骤：
+1. 记录初始位置
+2. 移动到轨迹起点
+3. 沿椭圆弧轨迹运动（30个路径点）
+   - 长半轴：8cm
+   - 短半轴：5cm
+   - 角度范围：0° ~ 270°
+4. 返回初始位置
 
 自动执行6个测试场景，演示所有运动规划功能。
 
@@ -207,7 +215,30 @@ colcon build --packages-select aubo_i10_moveit_control
 rm -rf build install log
 
 # 加载环境变量
-source install/setup.bash
+### 笛卡尔轨迹跟随
+
+```cpp
+// 生成椭圆弧轨迹
+std::vector<geometry_msgs::msg::Pose> waypoints;
+for (int i = 0; i < num_points; ++i) {
+    double angle = start_angle + i * angle_step;
+    geometry_msgs::msg::Pose pose;
+    pose.position.x = center_x + a * cos(angle);
+    pose.position.y = center_y + b * sin(angle);
+    pose.position.z = center_z;
+    waypoints.push_back(pose);
+}
+
+// 执行笛卡尔路径
+moveit_msgs::msg::RobotTrajectory trajectory;
+double fraction = move_group->computeCartesianPath(
+    waypoints, 0.005, 0.0, trajectory);
+if (fraction > 0.95) {
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    plan.trajectory_ = trajectory;
+    move_group->execute(plan);
+}
+```
 ```
 
 ### 调试命令
@@ -253,15 +284,15 @@ ros2 run aubo_i10_moveit_control moveit_test_motionh.py)
 └─> 启动运动规划服务
     └─> 订阅 /joint_states
     └─> 连接控制器执行轨迹
+，默认aubo_i10）
+ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
 
-终端3: 自定义控制节点 (demo.launch.py)
-# 查看关节状态（应该有数据）
-ros2 topic echo /joint_states
+# 启动基础控制演示
+ros2 launch aubo_i10_moveit_control basic_control.launch.py
 
-# 查看MoveGroup状态
-ros2 topic echo /move_group/status
-
-# 查看控制器列表
+# 启动轨迹跟随演示
+ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
+```
 ros2 control list_controllers
 
 # 查看控制器状态（应该显示active）
@@ -419,9 +450,16 @@ source install/setup.bash
 - AUBO官方驱动包（遵循官方许可证）
 - 自定义MoveIt2控制包（遵循官方许可证）
 
-## 👨‍💻 维护
+## 👨‍💻 维护9日
 
-基于AUBO ROS2驱动框架和MoveIt2框架开发。
+**状态**: ✅ 编译通过，可正常使用
+
+## 🎯 可用演示节点
+
+| 节点名称 | 功能描述 | 启动命令 |
+|---------|---------|---------|
+| basic_control | 基础控制演示（循环运动） | `ros2 launch aubo_i10_moveit_control basic_control.launch.py` |
+| trajectory_following | 椭圆弧轨迹跟随 | `ros2 launch aubo_i10_moveit_control trajectory_following.launch.py` |It2框架开发。
 
 ---
 

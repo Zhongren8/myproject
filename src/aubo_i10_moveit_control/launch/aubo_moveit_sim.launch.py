@@ -15,14 +15,15 @@ AUBO i10 MoveIt2仿真完整启动文件
 - 启动RViz可视化
 
 【使用方法】
-终端1: 启动完整仿真环境
-  ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
+终端1: 启动完整仿真环境（默认aubo_i10）
+  ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
 
 终端2: 启动控制节点
-  ros2 launch aubo_i10_moveit_control demo.launch.py
+  ros2 launch aubo_i10_moveit_control basic_control.launch.py        # 基础控制演示
+  ros2 launch aubo_i10_moveit_control trajectory_following.launch.py # 轨迹跟随演示
 
 【参数】
-- aubo_type: 机器人型号（默认: aubo_i10）
+- aubo_type: 机器人型号（默认: aubo_i10，可选: aubo_i5, aubo_i20等）
 - use_fake_hardware: 使用虚拟硬件（默认: true，仿真模式）
 - robot_ip: 真实机器人IP（仅use_fake_hardware=false时使用）
 """

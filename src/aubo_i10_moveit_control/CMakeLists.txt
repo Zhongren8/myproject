@@ -16,8 +16,20 @@ find_package(tf2 REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 
 # 编译MoveIt2控制节点
-add_executable(moveit_control_node src/moveit_control_node.cpp)
-ament_target_dependencies(moveit_control_node
+add_executable(basic_control src/basic_control.cpp)
+ament_target_dependencies(basic_control
+  rclcpp
+  moveit_ros_planning_interface
+  moveit_visual_tools
+  moveit_core
+  geometry_msgs
+  tf2
+  tf2_geometry_msgs
+)
+
+# 编译轨迹跟随节点
+add_executable(trajectory_following src/trajectory_following.cpp)
+ament_target_dependencies(trajectory_following
   rclcpp
   moveit_ros_planning_interface
   moveit_visual_tools
@@ -29,7 +41,8 @@ ament_target_dependencies(moveit_control_node
 
 # 安装可执行文件
 install(TARGETS
-  moveit_control_node
+  basic_control
+  trajectory_following
   DESTINATION lib/${PROJECT_NAME}
 )
 
