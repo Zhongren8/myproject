@@ -13,17 +13,36 @@
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <visualization_msgs/msg/marker.hpp>
+#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <cmath>
 #include <memory>
 #include <thread>
+#include <atomic>
+#include <mutex>
 
 using moveit::planning_interface::MoveGroupInterface;
 
 // 全局变量
 std::shared_ptr<rclcpp::Node> node;
 std::shared_ptr<MoveGroupInterface> move_group;
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher;
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr current_pose_publisher; // 改为Path类型
+std::shared_ptr<tf2_ros::Buffer> tf_buffer;
+std::shared_ptr<tf2_ros::TransformListener> tf_listener;
+
+// 线程控制变量
+std::atomic<bool> keep_publishing{true}; // 控制轨迹发布线程的运行
+std::atomic<int> publish_count{0};       // 统计成功发布次数
+std::mutex tf_mutex;                     // 保护TF查询的互斥锁
+nav_msgs::msg::Path ee_trajectory_path;  // 累积末端轨迹
+std::mutex path_mutex;                   // 保护轨迹数据的互斥锁
 
 /**
  * @brief 生成椭圆弧形状的PoseArray
@@ -91,10 +110,14 @@ geometry_msgs::msg::PoseArray generateEllipseArc(
  */
 bool executeCartesianTrajectory(
     const std::vector<geometry_msgs::msg::Pose> &waypoints,
-    double eef_step = 0.01,
-    double jump_threshold = 0.0)
+    double eef_step = 0.005,
+    double jump_threshold = 5.0)
 {
     RCLCPP_INFO(node->get_logger(), "→ 开始笛卡尔轨迹规划 (%zu 个路径点)", waypoints.size());
+
+    // 关键修改：设置当前状态作为规划起始状态
+    // 确保笛卡尔路径从当前关节位置开始，IK求解会优先选择近邻解
+    move_group->setStartStateToCurrentState();
 
     // 计算笛卡尔路径
     moveit_msgs::msg::RobotTrajectory trajectory;
@@ -106,8 +129,8 @@ bool executeCartesianTrajectory(
 
     RCLCPP_INFO(node->get_logger(), "→ 轨迹规划完成度: %.1f%%", fraction * 100.0);
 
-    // 只有当轨迹完成度接近100%时才执行
-    if (fraction > 0.95)
+    // 只有当轨迹完成度足够高时才执行（放宽到90%）
+    if (fraction > 0.90)
     {
         // 设置速度和加速度缩放因子
         move_group->setMaxVelocityScalingFactor(0.3);     // 30%最大速度
@@ -146,6 +169,10 @@ bool executeCartesianTrajectory(
  */
 bool moveToPose(const geometry_msgs::msg::Pose &target_pose)
 {
+    // 关键修改：设置当前状态作为规划起始状态
+    // 这样IK求解器会优先选择离当前关节位置最近的解
+    move_group->setStartStateToCurrentState();
+
     move_group->setPoseTarget(target_pose);
 
     moveit::planning_interface::MoveGroupInterface::Plan plan;
@@ -162,6 +189,135 @@ bool moveToPose(const geometry_msgs::msg::Pose &target_pose)
         RCLCPP_ERROR(node->get_logger(), "✗ 规划失败");
         return false;
     }
+}
+
+/**
+ * @brief 发布轨迹路径可视化
+ */
+void publishTrajectoryPath(const std::vector<geometry_msgs::msg::Pose> &waypoints)
+{
+    nav_msgs::msg::Path path_msg;
+    path_msg.header.frame_id = "base_link";
+    path_msg.header.stamp = node->now();
+
+    for (const auto &pose : waypoints)
+    {
+        geometry_msgs::msg::PoseStamped pose_stamped;
+        pose_stamped.header = path_msg.header;
+        pose_stamped.pose = pose;
+        path_msg.poses.push_back(pose_stamped);
+    }
+
+    path_publisher->publish(path_msg);
+    RCLCPP_INFO(node->get_logger(), "✓ 已发布轨迹路径可视化 (%zu 个点)", waypoints.size());
+}
+
+/**
+ * @brief 发布当前末端位置（用于实时轨迹显示）
+ * 使用TF2监听器获取，不会阻塞
+ */
+void publishCurrentPose()
+{
+    try
+    {
+        // 使用互斥锁保护TF查询
+        std::lock_guard<std::mutex> lock(tf_mutex);
+
+        // 使用TF2获取末端执行器相对于base_link的变换
+        // 使用 rclcpp::Time(0) 获取最新可用的transform
+        geometry_msgs::msg::TransformStamped transform_stamped =
+            tf_buffer->lookupTransform("base_link", "ee_link", rclcpp::Time(0), rclcpp::Duration::from_seconds(0.1));
+
+        // 转换为PoseStamped
+        geometry_msgs::msg::PoseStamped pose_stamped;
+        pose_stamped.header.stamp = node->now();
+        pose_stamped.header.frame_id = "base_link";
+        pose_stamped.pose.position.x = transform_stamped.transform.translation.x;
+        pose_stamped.pose.position.y = transform_stamped.transform.translation.y;
+        pose_stamped.pose.position.z = transform_stamped.transform.translation.z;
+        pose_stamped.pose.orientation = transform_stamped.transform.rotation;
+
+        // 累积到轨迹路径中
+        {
+            std::lock_guard<std::mutex> path_lock(path_mutex);
+            ee_trajectory_path.poses.push_back(pose_stamped);
+
+            // 限制轨迹点数量，避免内存无限增长（保留最近500个点）
+            if (ee_trajectory_path.poses.size() > 500)
+            {
+                ee_trajectory_path.poses.erase(ee_trajectory_path.poses.begin());
+            }
+
+            // 更新时间戳
+            ee_trajectory_path.header.stamp = node->now();
+            ee_trajectory_path.header.frame_id = "base_link";
+
+            // 发布完整轨迹
+            current_pose_publisher->publish(ee_trajectory_path);
+        }
+
+        publish_count.fetch_add(1); // 成功发布计数
+    }
+    catch (const tf2::TransformException &ex)
+    {
+        // TF查找失败，仅在前10次打印错误
+        static int error_count = 0;
+        if (error_count < 10)
+        {
+            RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                                 "[轨迹发布] TF查询失败: %s", ex.what());
+            error_count++;
+        }
+    }
+}
+
+/**
+ * @brief 末端轨迹发布线程函数
+ * 独立线程以10Hz频率持续发布末端位置，用于实时轨迹可视化
+ */
+void trajectoryPublishingThread()
+{
+    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 启动，频率: 10Hz");
+
+    // 等待TF可用（最多等待5秒）
+    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 等待TF变换可用...");
+    for (int i = 0; i < 50; ++i)
+    {
+        try
+        {
+            tf_buffer->lookupTransform("base_link", "ee_link", rclcpp::Time(0), rclcpp::Duration::from_seconds(0.1));
+            RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] ✓ TF变换已就绪");
+            break;
+        }
+        catch (const tf2::TransformException &ex)
+        {
+            if (i == 49)
+            {
+                RCLCPP_ERROR(node->get_logger(), "[轨迹发布线程] TF变换超时: %s", ex.what());
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    // 10Hz = 100ms周期
+    auto period = std::chrono::milliseconds(100);
+    int loop_count = 0;
+
+    while (keep_publishing.load() && rclcpp::ok())
+    {
+        publishCurrentPose();
+        std::this_thread::sleep_for(period);
+
+        // 每50次循环（5秒）报告一次状态
+        loop_count++;
+        if (loop_count % 50 == 0)
+        {
+            int count = publish_count.load();
+            RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 运行中，已发布 %d 次", count);
+        }
+    }
+
+    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 已停止，总共发布 %d 次", publish_count.load());
 }
 
 /**
@@ -204,6 +360,23 @@ int main(int argc, char **argv)
 
     move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
 
+    // 创建TF2监听器（用于获取末端实时位置）
+    tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+    tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer);
+
+    // 创建可视化发布器
+    path_publisher = node->create_publisher<nav_msgs::msg::Path>("/planned_trajectory_path", 10);
+    current_pose_publisher = node->create_publisher<nav_msgs::msg::Path>("/ee_pose_trace", 10);
+
+    // 初始化末端轨迹Path
+    ee_trajectory_path.header.frame_id = "base_link";
+    ee_trajectory_path.poses.clear();
+
+    // 启动末端轨迹发布线程（独立线程，与运动规划线程分离）
+    keep_publishing.store(true);
+    std::thread trajectory_thread(trajectoryPublishingThread);
+    RCLCPP_INFO(node->get_logger(), "✓ 末端轨迹发布线程已启动 (独立线程, 10Hz)");
+
     // 设置规划参数
     move_group->setPlanningTime(10.0);
     move_group->setNumPlanningAttempts(10);
@@ -231,11 +404,11 @@ int main(int argc, char **argv)
 
     // 椭圆弧参数（在XY平面内，Z固定）
     double center_x = 0.0;         // 椭圆中心X
-    double center_y = -0.1;        // 椭圆中心Y
-    double center_z = 0.7;         // 椭圆中心Z（固定0.6m）
-    double a = 0.20;               // 长半轴 20cm（0.4m直径）
-    double b = 0.10;               // 短半轴 10cm
-    int num_points = 40;           // 轨迹点数量
+    double center_y = -0.4;        // 椭圆中心Y（更靠近机器人）
+    double center_z = 0.5;         // 椭圆中心Z（降低到0.5m）
+    double a = 0.15;               // 长半轴 15cm（0.3m直径）
+    double b = 0.08;               // 短半轴 8cm
+    int num_points = 30;           // 轨迹点数量（减少到30）
     double start_angle = 0.0;      // 起始角度 0°
     double end_angle = M_PI * 2.0; // 结束角度 360°
 
@@ -270,6 +443,10 @@ int main(int argc, char **argv)
     RCLCPP_INFO(node->get_logger(), "  中心: (%.3f, %.3f, %.3f)", center_x, center_y, center_z);
     RCLCPP_INFO(node->get_logger(), "  长轴: %.2f m, 短轴: %.2f m", a * 2, b * 2);
 
+    // 发布计划轨迹路径可视化
+    std::vector<geometry_msgs::msg::Pose> waypoints_viz(ellipse_trajectory.poses.begin(), ellipse_trajectory.poses.end());
+    publishTrajectoryPath(waypoints_viz);
+
     // 3. 移动到轨迹第一个点的上方
     RCLCPP_INFO(node->get_logger(), "\n[步骤 3/5] 移动到轨迹起点上方");
     if (ellipse_trajectory.poses.empty())
@@ -280,9 +457,10 @@ int main(int argc, char **argv)
         return -1;
     }
 
+    // 起点上方位置：复制第一个轨迹点，保持姿态完全一致，只抬高Z坐标
     geometry_msgs::msg::Pose approach_pose = ellipse_trajectory.poses[0];
-    approach_pose.position.z += 0.05; // 在第一个点上方5cm（保持姿态不变）
-    printPose(approach_pose, "起点上方位置");
+    approach_pose.position.z += 0.05; // 在第一个点上方5cm，姿态与轨迹起点相同
+    printPose(approach_pose, "起点上方位置（姿态=轨迹起点）");
 
     if (!moveToPose(approach_pose))
     {
@@ -326,11 +504,28 @@ int main(int argc, char **argv)
 
     RCLCPP_INFO(node->get_logger(), "\n========================================");
     RCLCPP_INFO(node->get_logger(), "  轨迹跟随演示完成！");
+    RCLCPP_INFO(node->get_logger(), "  持续发布末端实时轨迹，按Ctrl+C退出");
     RCLCPP_INFO(node->get_logger(), "========================================\n");
 
-    // 关闭ROS2
-    rclcpp::shutdown();
+    // 保持程序运行，继续发布实时轨迹
+    RCLCPP_INFO(node->get_logger(), "💡 提示：在RViz中查看 /ee_pose_trace 话题（绿色轨迹）");
+    RCLCPP_INFO(node->get_logger(), "💡 提示：移动机械臂可以看到实时轨迹追踪效果");
+    RCLCPP_INFO(node->get_logger(), "💡 线程状态：");
+    RCLCPP_INFO(node->get_logger(), "   - 主线程：运动规划与控制");
+    RCLCPP_INFO(node->get_logger(), "   - ROS回调线程：处理ROS消息");
+    RCLCPP_INFO(node->get_logger(), "   - 轨迹发布线程：实时发布末端位置");
+
+    // 等待用户Ctrl+C终止
     spin_thread.join();
+
+    // 停止轨迹发布线程
+    RCLCPP_INFO(node->get_logger(), "正在停止轨迹发布线程...");
+    keep_publishing.store(false);
+    if (trajectory_thread.joinable())
+    {
+        trajectory_thread.join();
+    }
+    RCLCPP_INFO(node->get_logger(), "所有线程已安全退出");
 
     return 0;
 }
