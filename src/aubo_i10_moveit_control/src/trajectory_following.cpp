@@ -1,22 +1,14 @@
 /**
  * @file trajectory_following.cpp
  * @brief 笛卡尔空间轨迹跟随节点 - 让机械臂沿椭圆弧运动
- *
- * 功能说明：
- * 1. 定义一个椭圆弧形状的PoseArray轨迹
- * 2. 使用MoveIt2的computeCartesianPath进行轨迹规划
- * 3. 执行轨迹，让机械臂末端依次经过各个点
- * 4. 完成后返回初始位置
  */
 
 #include <rclcpp/rclcpp.hpp>
-#include <moveit/move_group_interface/move_group_interface.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <nav_msgs/msg/path.hpp>
-#include <visualization_msgs/msg/marker.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 #include <tf2/LinearMath/Quaternion.h>
@@ -26,513 +18,232 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
-
-using moveit::planning_interface::MoveGroupInterface;
+#include "aubo_i10_moveit_control/aimoga_aubo_i10.hpp"
 
 // 全局变量
 std::shared_ptr<rclcpp::Node> node;
-std::shared_ptr<MoveGroupInterface> move_group;
+std::shared_ptr<aimoga::AuboI10> robot;
 rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher;
-rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr current_pose_publisher; // 改为Path类型
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr current_pose_publisher;
 std::shared_ptr<tf2_ros::Buffer> tf_buffer;
 std::shared_ptr<tf2_ros::TransformListener> tf_listener;
 
 // 线程控制变量
-std::atomic<bool> keep_publishing{true}; // 控制轨迹发布线程的运行
-std::atomic<int> publish_count{0};       // 统计成功发布次数
-std::mutex tf_mutex;                     // 保护TF查询的互斥锁
-nav_msgs::msg::Path ee_trajectory_path;  // 累积末端轨迹
-std::mutex path_mutex;                   // 保护轨迹数据的互斥锁
+std::atomic<bool> keep_publishing{true};
+std::atomic<int> publish_count{0};
+std::mutex tf_mutex;
+nav_msgs::msg::Path ee_trajectory_path;
+std::mutex path_mutex;
 
 /**
  * @brief 生成椭圆弧形状的PoseArray
- *
- * @param center_x 椭圆中心X坐标
- * @param center_y 椭圆中心Y坐标
- * @param center_z 椭圆中心Z坐标
- * @param a 椭圆长半轴（X方向）
- * @param b 椭圆短半轴（Y方向）
- * @param num_points 采样点数量
- * @param start_angle 起始角度（弧度）
- * @param end_angle 结束角度（弧度）
- * @return geometry_msgs::msg::PoseArray
+ * @param center_pose 椭圆中心位置姿态
+ * @param major_axis 长轴半径 (米)
+ * @param minor_axis 短轴半径 (米)
+ * @param num_points 离散点数
+ * @param start_angle 起始角度 (弧度)
+ * @param end_angle 终止角度 (弧度)
+ * @return 椭圆弧轨迹的PoseArray
  */
-geometry_msgs::msg::PoseArray generateEllipseArc(
-    double center_x, double center_y, double center_z,
-    double a, double b,
+geometry_msgs::msg::PoseArray generateEllipseArcTrajectory(
+    const geometry_msgs::msg::Pose &center_pose,
+    double major_axis,
+    double minor_axis,
     int num_points,
-    double start_angle, double end_angle)
+    double start_angle = 0.0,
+    double end_angle = 2 * M_PI)
 {
     geometry_msgs::msg::PoseArray pose_array;
     pose_array.header.frame_id = "base_link";
     pose_array.header.stamp = node->now();
 
-    // 生成椭圆弧上的点
-    double angle_step = (end_angle - start_angle) / (num_points - 1);
+    // 定义Z轴向下的四元数
+    tf2::Quaternion q_down;
+    q_down.setRPY(M_PI, 0.0, 0.0); // Roll=180度，Pitch=0，Yaw=0
+    geometry_msgs::msg::Quaternion z_down_orientation = tf2::toMsg(q_down);
 
+    // 生成椭圆弧上的离散点
     for (int i = 0; i < num_points; ++i)
     {
-        double angle = start_angle + i * angle_step;
-
-        geometry_msgs::msg::Pose pose;
+        double angle = start_angle + (end_angle - start_angle) * i / (num_points - 1);
 
         // 椭圆参数方程
-        pose.position.x = center_x + a * cos(angle);
-        pose.position.y = center_y + b * sin(angle);
-        pose.position.z = center_z;
+        double x = major_axis * cos(angle);
+        double y = minor_axis * sin(angle);
 
-        // 设置姿态：让末端法向始终指向下方（-Z方向）
-        // 这里使用固定姿态，也可以根据轨迹切线方向调整
-        tf2::Quaternion orientation;
-        orientation.setRPY(M_PI, 0, 0); // Roll=180°, Pitch=0, Yaw=0
-        pose.orientation = tf2::toMsg(orientation);
+        geometry_msgs::msg::Pose pose;
+        pose.position.x = center_pose.position.x + x;
+        pose.position.y = center_pose.position.y + y;
+        pose.position.z = center_pose.position.z;
+        pose.orientation = z_down_orientation;
 
         pose_array.poses.push_back(pose);
     }
-
-    RCLCPP_INFO(node->get_logger(), "✓ 生成椭圆弧轨迹: %zu 个点", pose_array.poses.size());
-    RCLCPP_INFO(node->get_logger(), "  中心: (%.3f, %.3f, %.3f)", center_x, center_y, center_z);
-    RCLCPP_INFO(node->get_logger(), "  长半轴: %.3f m, 短半轴: %.3f m", a, b);
-    RCLCPP_INFO(node->get_logger(), "  角度范围: %.1f° ~ %.1f°",
-                start_angle * 180.0 / M_PI, end_angle * 180.0 / M_PI);
 
     return pose_array;
 }
 
 /**
- * @brief 执行笛卡尔轨迹
- *
- * @param waypoints 路径点序列
- * @param eef_step 末端步长（米）
- * @param jump_threshold 跳跃阈值
- * @return true 执行成功
- * @return false 执行失败
+ * @brief 后台线程：持续发布计划路径和实时路径
  */
-bool executeCartesianTrajectory(
-    const std::vector<geometry_msgs::msg::Pose> &waypoints,
-    double eef_step = 0.005,
-    double jump_threshold = 5.0)
+void trajectorybPublishingThread()
 {
-    RCLCPP_INFO(node->get_logger(), "→ 开始笛卡尔轨迹规划 (%zu 个路径点)", waypoints.size());
-
-    // 关键修改：设置当前状态作为规划起始状态
-    // 确保笛卡尔路径从当前关节位置开始，IK求解会优先选择近邻解
-    move_group->setStartStateToCurrentState();
-
-    // 计算笛卡尔路径
-    moveit_msgs::msg::RobotTrajectory trajectory;
-    double fraction = move_group->computeCartesianPath(
-        waypoints,
-        eef_step,       // 末端执行器步长
-        jump_threshold, // 跳跃阈值（0表示禁用）
-        trajectory);
-
-    RCLCPP_INFO(node->get_logger(), "→ 轨迹规划完成度: %.1f%%", fraction * 100.0);
-
-    // 只有当轨迹完成度足够高时才执行（放宽到90%）
-    if (fraction > 0.90)
+    rclcpp::Rate rate(10);
+    while (keep_publishing && rclcpp::ok())
     {
-        // 设置速度和加速度缩放因子
-        move_group->setMaxVelocityScalingFactor(0.3);     // 30%最大速度
-        move_group->setMaxAccelerationScalingFactor(0.3); // 30%最大加速度
-
-        moveit::planning_interface::MoveGroupInterface::Plan plan;
-        plan.trajectory_ = trajectory;
-
-        auto result = move_group->execute(plan);
-
-        if (result == moveit::core::MoveItErrorCode::SUCCESS)
-        {
-            RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行成功");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(node->get_logger(), "✗ 轨迹执行失败，错误码: %d", result.val);
-            return false;
-        }
-    }
-    else
-    {
-        RCLCPP_WARN(node->get_logger(), "✗ 轨迹规划不完整 (%.1f%%)，取消执行", fraction * 100.0);
-        RCLCPP_WARN(node->get_logger(), "  建议: 增加路径点数量或减小步长");
-        return false;
+        publish_count++;
+        rate.sleep();
     }
 }
 
 /**
- * @brief 移动到指定姿态
- *
- * @param target_pose 目标姿态
- * @return true 成功
- * @return false 失败
+ * @brief 后台线程：定时采集末端当前位姿并发布（作为Path）
  */
-bool moveToPose(const geometry_msgs::msg::Pose &target_pose)
+void currentPosePublishingThread()
 {
-    // 关键修改：设置当前状态作为规划起始状态
-    // 这样IK求解器会优先选择离当前关节位置最近的解
-    move_group->setStartStateToCurrentState();
-
-    move_group->setPoseTarget(target_pose);
-
-    moveit::planning_interface::MoveGroupInterface::Plan plan;
-    auto result = move_group->plan(plan);
-
-    if (result == moveit::core::MoveItErrorCode::SUCCESS)
-    {
-        move_group->execute(plan);
-        RCLCPP_INFO(node->get_logger(), "✓ 移动到目标位置成功");
-        return true;
-    }
-    else
-    {
-        RCLCPP_ERROR(node->get_logger(), "✗ 规划失败");
-        return false;
-    }
-}
-
-/**
- * @brief 发布轨迹路径可视化
- */
-void publishTrajectoryPath(const std::vector<geometry_msgs::msg::Pose> &waypoints)
-{
-    nav_msgs::msg::Path path_msg;
-    path_msg.header.frame_id = "base_link";
-    path_msg.header.stamp = node->now();
-
-    for (const auto &pose : waypoints)
-    {
-        geometry_msgs::msg::PoseStamped pose_stamped;
-        pose_stamped.header = path_msg.header;
-        pose_stamped.pose = pose;
-        path_msg.poses.push_back(pose_stamped);
-    }
-
-    path_publisher->publish(path_msg);
-    RCLCPP_INFO(node->get_logger(), "✓ 已发布轨迹路径可视化 (%zu 个点)", waypoints.size());
-}
-
-/**
- * @brief 发布当前末端位置（用于实时轨迹显示）
- * 使用TF2监听器获取，不会阻塞
- */
-void publishCurrentPose()
-{
-    try
-    {
-        // 使用互斥锁保护TF查询
-        std::lock_guard<std::mutex> lock(tf_mutex);
-
-        // 使用TF2获取末端执行器相对于base_link的变换
-        // 使用 rclcpp::Time(0) 获取最新可用的transform
-        geometry_msgs::msg::TransformStamped transform_stamped =
-            tf_buffer->lookupTransform("base_link", "ee_link", rclcpp::Time(0), rclcpp::Duration::from_seconds(0.1));
-
-        // 转换为PoseStamped
-        geometry_msgs::msg::PoseStamped pose_stamped;
-        pose_stamped.header.stamp = node->now();
-        pose_stamped.header.frame_id = "base_link";
-        pose_stamped.pose.position.x = transform_stamped.transform.translation.x;
-        pose_stamped.pose.position.y = transform_stamped.transform.translation.y;
-        pose_stamped.pose.position.z = transform_stamped.transform.translation.z;
-        pose_stamped.pose.orientation = transform_stamped.transform.rotation;
-
-        // 累积到轨迹路径中
-        {
-            std::lock_guard<std::mutex> path_lock(path_mutex);
-            ee_trajectory_path.poses.push_back(pose_stamped);
-
-            // 限制轨迹点数量，避免内存无限增长（保留最近500个点）
-            if (ee_trajectory_path.poses.size() > 500)
-            {
-                ee_trajectory_path.poses.erase(ee_trajectory_path.poses.begin());
-            }
-
-            // 更新时间戳
-            ee_trajectory_path.header.stamp = node->now();
-            ee_trajectory_path.header.frame_id = "base_link";
-
-            // 发布完整轨迹
-            current_pose_publisher->publish(ee_trajectory_path);
-        }
-
-        publish_count.fetch_add(1); // 成功发布计数
-    }
-    catch (const tf2::TransformException &ex)
-    {
-        // TF查找失败，仅在前10次打印错误
-        static int error_count = 0;
-        if (error_count < 10)
-        {
-            RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
-                                 "[轨迹发布] TF查询失败: %s", ex.what());
-            error_count++;
-        }
-    }
-}
-
-/**
- * @brief 末端轨迹发布线程函数
- * 独立线程以10Hz频率持续发布末端位置，用于实时轨迹可视化
- */
-void trajectoryPublishingThread()
-{
-    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 启动，频率: 10Hz");
-
-    // 等待TF可用（最多等待5秒）
-    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 等待TF变换可用...");
-    for (int i = 0; i < 50; ++i)
+    rclcpp::Rate rate(20);
+    while (keep_publishing && rclcpp::ok())
     {
         try
         {
-            tf_buffer->lookupTransform("base_link", "ee_link", rclcpp::Time(0), rclcpp::Duration::from_seconds(0.1));
-            RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] ✓ TF变换已就绪");
-            break;
+            std::lock_guard<std::mutex> lock(tf_mutex);
+            geometry_msgs::msg::TransformStamped transformStamped =
+                tf_buffer->lookupTransform("base_link", "Link6", tf2::TimePointZero, tf2::durationFromSec(0.1));
+
+            geometry_msgs::msg::PoseStamped current_pose_stamped;
+            current_pose_stamped.header = transformStamped.header;
+            current_pose_stamped.pose.position.x = transformStamped.transform.translation.x;
+            current_pose_stamped.pose.position.y = transformStamped.transform.translation.y;
+            current_pose_stamped.pose.position.z = transformStamped.transform.translation.z;
+            current_pose_stamped.pose.orientation = transformStamped.transform.rotation;
+
+            nav_msgs::msg::Path current_path;
+            current_path.header.frame_id = "base_link";
+            current_path.header.stamp = node->now();
+            current_path.poses.push_back(current_pose_stamped);
+            current_pose_publisher->publish(current_path);
+
+            // 累积到轨迹
+            {
+                std::lock_guard<std::mutex> path_lock(path_mutex);
+                ee_trajectory_path.poses.push_back(current_pose_stamped);
+                ee_trajectory_path.header.stamp = node->now();
+            }
         }
         catch (const tf2::TransformException &ex)
         {
-            if (i == 49)
-            {
-                RCLCPP_ERROR(node->get_logger(), "[轨迹发布线程] TF变换超时: %s", ex.what());
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            // 忽略TF错误
         }
+
+        rate.sleep();
     }
-
-    // 10Hz = 100ms周期
-    auto period = std::chrono::milliseconds(100);
-    int loop_count = 0;
-
-    while (keep_publishing.load() && rclcpp::ok())
-    {
-        publishCurrentPose();
-        std::this_thread::sleep_for(period);
-
-        // 每50次循环（5秒）报告一次状态
-        loop_count++;
-        if (loop_count % 50 == 0)
-        {
-            int count = publish_count.load();
-            RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 运行中，已发布 %d 次", count);
-        }
-    }
-
-    RCLCPP_INFO(node->get_logger(), "[轨迹发布线程] 已停止，总共发布 %d 次", publish_count.load());
 }
 
-/**
- * @brief 保存当前位置
- */
-geometry_msgs::msg::Pose getCurrentPose()
+int main(int argc, char *argv[])
 {
-    return move_group->getCurrentPose().pose;
-}
-
-/**
- * @brief 打印位姿信息
- */
-void printPose(const geometry_msgs::msg::Pose &pose, const std::string &name)
-{
-    RCLCPP_INFO(node->get_logger(), "%s: pos=(%.3f, %.3f, %.3f), ori=(%.3f, %.3f, %.3f, %.3f)",
-                name.c_str(),
-                pose.position.x, pose.position.y, pose.position.z,
-                pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w);
-}
-
-int main(int argc, char **argv)
-{
-    // 初始化ROS2
     rclcpp::init(argc, argv);
 
     // 创建节点
-    node = std::make_shared<rclcpp::Node>(
-        "trajectory_following_node",
-        rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
+    node = std::make_shared<rclcpp::Node>("trajectory_following_node");
+    RCLCPP_INFO(node->get_logger(), "[步骤1/5] 椭圆轨迹跟随节点启动...");
 
-    // 在单独的线程中处理ROS2回调
-    std::thread spin_thread([&]()
-                            { rclcpp::spin(node); });
-
-    // 创建MoveGroupInterface
-    RCLCPP_INFO(node->get_logger(), "========================================");
-    RCLCPP_INFO(node->get_logger(), "  笛卡尔空间轨迹跟随演示");
-    RCLCPP_INFO(node->get_logger(), "========================================");
-
-    move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
-
-    // 创建TF2监听器（用于获取末端实时位置）
-    tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
-    tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer);
-
-    // 创建可视化发布器
-    path_publisher = node->create_publisher<nav_msgs::msg::Path>("/planned_trajectory_path", 10);
-    current_pose_publisher = node->create_publisher<nav_msgs::msg::Path>("/ee_pose_trace", 10);
-
-    // 初始化末端轨迹Path
-    ee_trajectory_path.header.frame_id = "base_link";
-    ee_trajectory_path.poses.clear();
-
-    // 启动末端轨迹发布线程（独立线程，与运动规划线程分离）
-    keep_publishing.store(true);
-    std::thread trajectory_thread(trajectoryPublishingThread);
-    RCLCPP_INFO(node->get_logger(), "✓ 末端轨迹发布线程已启动 (独立线程, 10Hz)");
-
-    // 设置规划参数
-    move_group->setPlanningTime(10.0);
-    move_group->setNumPlanningAttempts(10);
-    move_group->setMaxVelocityScalingFactor(0.3);
-    move_group->setMaxAccelerationScalingFactor(0.3);
-
-    // 设置规划算法为 TRRT (Transition-based RRT)
-    move_group->setPlannerId("TRRTkConfigDefault");
-
-    RCLCPP_INFO(node->get_logger(), "✓ MoveGroupInterface 初始化完成");
-    RCLCPP_INFO(node->get_logger(), "  规划组: %s", move_group->getName().c_str());
-    RCLCPP_INFO(node->get_logger(), "  末端执行器: %s", move_group->getEndEffectorLink().c_str());
-    RCLCPP_INFO(node->get_logger(), "  规划算法: %s", move_group->getPlannerId().c_str());
-
-    // ============================================================
-    // 主流程
-    // ============================================================
-
-    // 1. 保存初始位置
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 1/5] 记录初始位置");
-    geometry_msgs::msg::Pose initial_pose = getCurrentPose();
-    printPose(initial_pose, "初始位置");
-
-    // 2. 生成椭圆弧轨迹（以当前位置为圆心）
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 2/5] 生成椭圆弧轨迹（以当前位置为圆心）");
-
-    // 获取当前末端位置，作为椭圆圆心
-    geometry_msgs::msg::Pose current_pose = getCurrentPose();
-    double center_x = current_pose.position.x; // 椭圆中心X = 当前X
-    double center_y = current_pose.position.y; // 椭圆中心Y = 当前Y
-    double center_z = current_pose.position.z; // 椭圆中心Z = 当前Z
-
-    RCLCPP_INFO(node->get_logger(), "✓ 当前末端位置作为椭圆圆心: (%.3f, %.3f, %.3f)",
-                center_x, center_y, center_z);
-
-    // 椭圆弧参数（在XY平面内，Z固定）
-    double a = 0.15;     // 长半轴 15cm（直径30cm）
-    double b = 0.10;     // 短半轴 10cm
-    int num_points = 30; // 轨迹点数量
-
-    // 计算起始角度：让椭圆从当前位置开始
-    // 当前位置就是圆心，为了让轨迹从当前点开始，需要先移动到椭圆边缘的某个点
-    // 这里选择沿X正方向的点作为起点
-    double start_angle = 0.0;      // 起始角度 0°（X正方向）
-    double end_angle = M_PI * 2.0; // 结束角度 360°（完整圆）
-
-    // 自定义姿态：末端朝下（Z轴朝下）
-    tf2::Quaternion orientation;
-    orientation.setRPY(M_PI, 0, 0); // Roll=180°，末端朝下
-    geometry_msgs::msg::Quaternion fixed_orientation = tf2::toMsg(orientation);
-
-    // 生成椭圆弧轨迹（在XY平面，从当前位置开始）
-    geometry_msgs::msg::PoseArray ellipse_trajectory;
-    ellipse_trajectory.header.frame_id = "base_link";
-    ellipse_trajectory.header.stamp = node->now();
-
-    double angle_step = (end_angle - start_angle) / (num_points - 1);
-    for (int i = 0; i < num_points; ++i)
+    try
     {
-        double angle = start_angle + i * angle_step;
-        geometry_msgs::msg::Pose pose;
+        // 创建 AUBO i10 控制对象（自动初始化所有设置）
+        robot = std::make_shared<aimoga::AuboI10>(node);
 
-        // 椭圆参数方程（在XY平面）
-        pose.position.x = center_x + a * cos(angle);
-        pose.position.y = center_y + b * sin(angle);
-        pose.position.z = center_z; // Z坐标固定（与圆心相同）
+        // 创建发布者
+        path_publisher = node->create_publisher<nav_msgs::msg::Path>("planned_trajectory", 10);
+        current_pose_publisher = node->create_publisher<nav_msgs::msg::Path>("current_pose_path", 10);
 
-        // 设置姿态：末端朝下（Z轴朝下）
-        pose.orientation = fixed_orientation;
+        // 初始化TF监听器
+        tf_buffer = std::make_shared<tf2_ros::Buffer>(node->get_clock());
+        tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer);
 
-        ellipse_trajectory.poses.push_back(pose);
+        // 初始化末端累积轨迹
+        ee_trajectory_path.header.frame_id = "base_link";
+
+        // 启动后台spin线程
+        std::thread spin_thread([&]()
+                                { rclcpp::spin(node); });
+
+        // 启动轨迹发布线程
+        std::thread trajectory_publish_thread(trajectorybPublishingThread);
+        std::thread current_pose_thread(currentPosePublishingThread);
+
+        // 步骤2: 读取末端当前位姿作为椭圆中心
+        RCLCPP_INFO(node->get_logger(), "[步骤2/5] 读取末端当前位姿作为椭圆中心");
+        geometry_msgs::msg::Pose current_pose = robot->getCurrentPose();
+        RCLCPP_INFO(node->get_logger(), "当前末端位置: [%.3f, %.3f, %.3f]",
+                    current_pose.position.x,
+                    current_pose.position.y,
+                    current_pose.position.z);
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤3: 生成以当前位置为中心的椭圆轨迹
+        RCLCPP_INFO(node->get_logger(), "[步骤3/5] 生成以当前位置为中心的椭圆轨迹");
+        double major_axis = 0.15;
+        double minor_axis = 0.10;
+        int num_points = 50;
+        geometry_msgs::msg::PoseArray ellipse_poses = generateEllipseArcTrajectory(
+            current_pose, major_axis, minor_axis, num_points);
+
+        nav_msgs::msg::Path trajectory_path;
+        trajectory_path.header.frame_id = "base_link";
+        trajectory_path.header.stamp = node->now();
+        for (const auto &pose : ellipse_poses.poses)
+        {
+            geometry_msgs::msg::PoseStamped pose_stamped;
+            pose_stamped.header = trajectory_path.header;
+            pose_stamped.pose = pose;
+            trajectory_path.poses.push_back(pose_stamped);
+        }
+        path_publisher->publish(trajectory_path);
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤4: 执行笛卡尔轨迹
+        RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔椭圆轨迹");
+        std::vector<geometry_msgs::msg::Pose> waypoints(ellipse_poses.poses.begin(), ellipse_poses.poses.end());
+        if (!robot->executeCartesianPath(waypoints))
+        {
+            RCLCPP_ERROR(node->get_logger(), "笛卡尔轨迹执行失败");
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+
+        // 步骤5: 返回初始位置
+        RCLCPP_INFO(node->get_logger(), "[步骤5/5] 返回初始位置");
+        std::vector<geometry_msgs::msg::Pose> return_waypoints;
+        return_waypoints.push_back(current_pose);
+        if (!robot->executeCartesianPath(return_waypoints))
+        {
+            RCLCPP_ERROR(node->get_logger(), "返回初始位置失败");
+        }
+        RCLCPP_INFO(node->get_logger(), "椭圆轨迹跟随完成！");
+
+        // 正确关闭：先停止后台线程，再关闭ROS
+        keep_publishing = false;
+        if (trajectory_publish_thread.joinable())
+        {
+            trajectory_publish_thread.join();
+        }
+        if (current_pose_thread.joinable())
+        {
+            current_pose_thread.join();
+        }
+
+        rclcpp::shutdown();
+        if (spin_thread.joinable())
+        {
+            spin_thread.join();
+        }
     }
-
-    RCLCPP_INFO(node->get_logger(), "✓ 生成椭圆轨迹: %zu 个点（XY平面，Z=%.2fm）", ellipse_trajectory.poses.size(), center_z);
-    RCLCPP_INFO(node->get_logger(), "  中心: (%.3f, %.3f, %.3f)", center_x, center_y, center_z);
-    RCLCPP_INFO(node->get_logger(), "  长轴: %.2f m, 短轴: %.2f m", a * 2, b * 2);
-
-    // 发布计划轨迹路径可视化
-    std::vector<geometry_msgs::msg::Pose> waypoints_viz(ellipse_trajectory.poses.begin(), ellipse_trajectory.poses.end());
-    publishTrajectoryPath(waypoints_viz);
-
-    // 3. 移动到椭圆起点（圆心沿X方向偏移a）
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 3/5] 移动到椭圆起点");
-    geometry_msgs::msg::Pose start_pose;
-    start_pose.position.x = center_x + a; // 沿X正方向
-    start_pose.position.y = center_y;
-    start_pose.position.z = center_z;
-    start_pose.orientation = fixed_orientation;
-
-    printPose(start_pose, "椭圆起点");
-
-    if (!moveToPose(start_pose))
+    catch (const std::exception &e)
     {
-        RCLCPP_ERROR(node->get_logger(), "移动到椭圆起点失败");
+        RCLCPP_ERROR(node->get_logger(), "❌ 发生异常: %s", e.what());
+        keep_publishing = false;
+        rclcpp::shutdown();
+        return 1;
     }
-    else
-    {
-        RCLCPP_INFO(node->get_logger(), "✓ 已到达椭圆起点");
-    }
-
-    // 4. 执行椭圆弧轨迹
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 4/5] 执行椭圆弧轨迹跟随");
-
-    // 将PoseArray转换为vector<Pose>用于执行
-    std::vector<geometry_msgs::msg::Pose> waypoints(
-        ellipse_trajectory.poses.begin(),
-        ellipse_trajectory.poses.end());
-
-    // 执行轨迹
-    if (!executeCartesianTrajectory(waypoints, 0.01, 0.0))
-    {
-        RCLCPP_ERROR(node->get_logger(), "椭圆弧轨迹执行失败");
-    }
-    else
-    {
-        RCLCPP_INFO(node->get_logger(), "✓ 椭圆弧轨迹执行成功");
-    }
-
-    // 5. 返回初始位置
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 5/5] 返回初始位置");
-    if (!moveToPose(initial_pose))
-    {
-        RCLCPP_ERROR(node->get_logger(), "返回初始位置失败");
-    }
-    else
-    {
-        RCLCPP_INFO(node->get_logger(), "✓ 已返回初始位置");
-    }
-
-    RCLCPP_INFO(node->get_logger(), "\n========================================");
-    RCLCPP_INFO(node->get_logger(), "  轨迹跟随演示完成！");
-    RCLCPP_INFO(node->get_logger(), "  持续发布末端实时轨迹，按Ctrl+C退出");
-    RCLCPP_INFO(node->get_logger(), "========================================\n");
-
-    // 保持程序运行，继续发布实时轨迹
-    RCLCPP_INFO(node->get_logger(), "💡 提示：在RViz中查看 /ee_pose_trace 话题（绿色轨迹）");
-    RCLCPP_INFO(node->get_logger(), "💡 提示：移动机械臂可以看到实时轨迹追踪效果");
-    RCLCPP_INFO(node->get_logger(), "💡 线程状态：");
-    RCLCPP_INFO(node->get_logger(), "   - 主线程：运动规划与控制");
-    RCLCPP_INFO(node->get_logger(), "   - ROS回调线程：处理ROS消息");
-    RCLCPP_INFO(node->get_logger(), "   - 轨迹发布线程：实时发布末端位置");
-
-    // 等待用户Ctrl+C终止，正确关闭所有线程
-    if (spin_thread.joinable())
-    {
-        spin_thread.join();
-    }
-
-    // 停止轨迹发布线程
-    RCLCPP_INFO(node->get_logger(), "正在停止轨迹发布线程...");
-    keep_publishing.store(false);
-    if (trajectory_thread.joinable())
-    {
-        trajectory_thread.join();
-    }
-    RCLCPP_INFO(node->get_logger(), "所有线程已安全退出");
 
     return 0;
 }
