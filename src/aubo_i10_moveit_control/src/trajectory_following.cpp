@@ -387,8 +387,6 @@ int main(int argc, char **argv)
     RCLCPP_INFO(node->get_logger(), "  规划组: %s", move_group->getName().c_str());
     RCLCPP_INFO(node->get_logger(), "  末端执行器: %s", move_group->getEndEffectorLink().c_str());
 
-    std::this_thread::sleep_for(std::chrono::seconds(2));
-
     // ============================================================
     // 主流程
     // ============================================================
@@ -397,27 +395,36 @@ int main(int argc, char **argv)
     RCLCPP_INFO(node->get_logger(), "\n[步骤 1/5] 记录初始位置");
     geometry_msgs::msg::Pose initial_pose = getCurrentPose();
     printPose(initial_pose, "初始位置");
-    std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // 2. 生成椭圆弧轨迹
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 2/5] 生成椭圆弧轨迹");
+    // 2. 生成椭圆弧轨迹（以当前位置为圆心）
+    RCLCPP_INFO(node->get_logger(), "\n[步骤 2/5] 生成椭圆弧轨迹（以当前位置为圆心）");
+
+    // 获取当前末端位置，作为椭圆圆心
+    geometry_msgs::msg::Pose current_pose = getCurrentPose();
+    double center_x = current_pose.position.x; // 椭圆中心X = 当前X
+    double center_y = current_pose.position.y; // 椭圆中心Y = 当前Y
+    double center_z = current_pose.position.z; // 椭圆中心Z = 当前Z
+
+    RCLCPP_INFO(node->get_logger(), "✓ 当前末端位置作为椭圆圆心: (%.3f, %.3f, %.3f)",
+                center_x, center_y, center_z);
 
     // 椭圆弧参数（在XY平面内，Z固定）
-    double center_x = 0.0;         // 椭圆中心X
-    double center_y = -0.4;        // 椭圆中心Y（更靠近机器人）
-    double center_z = 0.5;         // 椭圆中心Z（降低到0.5m）
-    double a = 0.15;               // 长半轴 15cm（0.3m直径）
-    double b = 0.08;               // 短半轴 8cm
-    int num_points = 30;           // 轨迹点数量（减少到30）
-    double start_angle = 0.0;      // 起始角度 0°
-    double end_angle = M_PI * 2.0; // 结束角度 360°
+    double a = 0.15;     // 长半轴 15cm（直径30cm）
+    double b = 0.10;     // 短半轴 10cm
+    int num_points = 30; // 轨迹点数量
+
+    // 计算起始角度：让椭圆从当前位置开始
+    // 当前位置就是圆心，为了让轨迹从当前点开始，需要先移动到椭圆边缘的某个点
+    // 这里选择沿X正方向的点作为起点
+    double start_angle = 0.0;      // 起始角度 0°（X正方向）
+    double end_angle = M_PI * 2.0; // 结束角度 360°（完整圆）
 
     // 自定义姿态：末端朝下（Z轴朝下）
     tf2::Quaternion orientation;
     orientation.setRPY(M_PI, 0, 0); // Roll=180°，末端朝下
     geometry_msgs::msg::Quaternion fixed_orientation = tf2::toMsg(orientation);
 
-    // 生成椭圆弧轨迹（在XY平面）
+    // 生成椭圆弧轨迹（在XY平面，从当前位置开始）
     geometry_msgs::msg::PoseArray ellipse_trajectory;
     ellipse_trajectory.header.frame_id = "base_link";
     ellipse_trajectory.header.stamp = node->now();
@@ -431,9 +438,9 @@ int main(int argc, char **argv)
         // 椭圆参数方程（在XY平面）
         pose.position.x = center_x + a * cos(angle);
         pose.position.y = center_y + b * sin(angle);
-        pose.position.z = center_z; // Z坐标固定为0.6m
+        pose.position.z = center_z; // Z坐标固定（与圆心相同）
 
-        // 保持末端朝下的姿态
+        // 设置姿态：末端朝下（Z轴朝下）
         pose.orientation = fixed_orientation;
 
         ellipse_trajectory.poses.push_back(pose);
@@ -447,30 +454,24 @@ int main(int argc, char **argv)
     std::vector<geometry_msgs::msg::Pose> waypoints_viz(ellipse_trajectory.poses.begin(), ellipse_trajectory.poses.end());
     publishTrajectoryPath(waypoints_viz);
 
-    // 3. 移动到轨迹第一个点的上方
-    RCLCPP_INFO(node->get_logger(), "\n[步骤 3/5] 移动到轨迹起点上方");
-    if (ellipse_trajectory.poses.empty())
-    {
-        RCLCPP_ERROR(node->get_logger(), "椭圆弧轨迹为空，程序退出");
-        rclcpp::shutdown();
-        spin_thread.join();
-        return -1;
-    }
+    // 3. 移动到椭圆起点（圆心沿X方向偏移a）
+    RCLCPP_INFO(node->get_logger(), "\n[步骤 3/5] 移动到椭圆起点");
+    geometry_msgs::msg::Pose start_pose;
+    start_pose.position.x = center_x + a; // 沿X正方向
+    start_pose.position.y = center_y;
+    start_pose.position.z = center_z;
+    start_pose.orientation = fixed_orientation;
 
-    // 起点上方位置：复制第一个轨迹点，保持姿态完全一致，只抬高Z坐标
-    geometry_msgs::msg::Pose approach_pose = ellipse_trajectory.poses[0];
-    approach_pose.position.z += 0.05; // 在第一个点上方5cm，姿态与轨迹起点相同
-    printPose(approach_pose, "起点上方位置（姿态=轨迹起点）");
+    printPose(start_pose, "椭圆起点");
 
-    if (!moveToPose(approach_pose))
+    if (!moveToPose(start_pose))
     {
-        RCLCPP_ERROR(node->get_logger(), "移动到起点上方失败");
+        RCLCPP_ERROR(node->get_logger(), "移动到椭圆起点失败");
     }
     else
     {
-        RCLCPP_INFO(node->get_logger(), "✓ 已到达起点上方");
+        RCLCPP_INFO(node->get_logger(), "✓ 已到达椭圆起点");
     }
-    std::this_thread::sleep_for(std::chrono::seconds(1));
 
     // 4. 执行椭圆弧轨迹
     RCLCPP_INFO(node->get_logger(), "\n[步骤 4/5] 执行椭圆弧轨迹跟随");
@@ -489,7 +490,6 @@ int main(int argc, char **argv)
     {
         RCLCPP_INFO(node->get_logger(), "✓ 椭圆弧轨迹执行成功");
     }
-    std::this_thread::sleep_for(std::chrono::seconds(2));
 
     // 5. 返回初始位置
     RCLCPP_INFO(node->get_logger(), "\n[步骤 5/5] 返回初始位置");
@@ -515,8 +515,11 @@ int main(int argc, char **argv)
     RCLCPP_INFO(node->get_logger(), "   - ROS回调线程：处理ROS消息");
     RCLCPP_INFO(node->get_logger(), "   - 轨迹发布线程：实时发布末端位置");
 
-    // 等待用户Ctrl+C终止
-    spin_thread.join();
+    // 等待用户Ctrl+C终止，正确关闭所有线程
+    if (spin_thread.joinable())
+    {
+        spin_thread.join();
+    }
 
     // 停止轨迹发布线程
     RCLCPP_INFO(node->get_logger(), "正在停止轨迹发布线程...");

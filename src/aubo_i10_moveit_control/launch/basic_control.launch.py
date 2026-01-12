@@ -2,108 +2,46 @@
 # -*- coding: utf-8 -*-
 
 """
-AUBO i10 MoveIt2控制节点启动文件
+AUBO i10 MoveIt2基础控制节点启动文件
 
 【使用方法】
-终端1: 启动MoveIt仿真环境
-  ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py aubo_type:=aubo_i10
+终端1: 启动MoveIt控制环境（IP已硬编码为192.168.1.60）
+  ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 
 终端2: 启动控制节点
-  ros2 launch aubo_i10_moveit_control moveit_control.launch.py
+  ros2 launch aubo_i10_moveit_control basic_control.launch.py
+
+【说明】
+robot_description 从 /robot_description topic 自动获取（robot_state_publisher 发布）
+robot_description_semantic 从文件加载（因为没有节点发布它）
 """
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import (
-    Command,
-    FindExecutable,
-    LaunchConfiguration,
-    PathJoinSubstitution,
-)
+from launch.substitutions import Command, FindExecutable, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.parameter_descriptions import ParameterValue
-import os
-import yaml
-
-
-def load_yaml(package_name, file_path):
-    package_path = get_package_share_directory(package_name)
-    absolute_file_path = os.path.join(package_path, file_path)
-    try:
-        with open(absolute_file_path, "r") as file:
-            return yaml.safe_load(file)
-    except EnvironmentError:
-        return None
 
 
 def generate_launch_description():
-    # 声明启动参数
-    declared_arguments = []
-
-    declared_arguments.append(
-        DeclareLaunchArgument(
-            "aubo_type",
-            default_value="aubo_i10",
-            description="机器人型号",
-        )
-    )
-
-    aubo_type = LaunchConfiguration("aubo_type")
-
-    # Robot Description
-    robot_description_content = Command(
-        [
-            PathJoinSubstitution([FindExecutable(name="xacro")]),
-            " ",
-            PathJoinSubstitution(
-                [
-                    FindPackageShare("aubo_description"),
-                    "urdf/xacro/inc/",
-                    "aubo_ros2.xacro",
-                ]
-            ),
-            " ",
-            "prefix:=",
-            '""',
-            " ",
-            "use_fake_hardware:=true",
-            " ",
-            "fake_sensor_commands:=false",
-            " ",
-            "robot_ip:=192.168.1.100",
-            " ",
-            "aubo_type:=",
-            aubo_type,
-            " ",
-        ]
-    )
-    robot_description = {"robot_description": robot_description_content}
-
-    # Robot Description Semantic (SRDF)
+    # robot_description 会从 /robot_description topic 自动获取
+    # 只需要加载 robot_description_semantic（没有被发布为 topic）
     robot_description_semantic_content = Command(
         [
             PathJoinSubstitution([FindExecutable(name="xacro")]),
             " ",
             PathJoinSubstitution(
-                [FindPackageShare("aubo_moveit_config"), "config", "aubo_robot.srdf"]
+                [
+                    FindPackageShare("aubo_moveit_config"),
+                    "config",
+                    "aubo_robot.srdf",
+                ]
             ),
         ]
     )
     robot_description_semantic = {
         "robot_description_semantic": ParameterValue(
             robot_description_semantic_content, value_type=str
-        )
-    }
-
-    # Kinematics
-    kinematics_yaml = load_yaml("aubo_moveit_config", "config/kinematics.yaml")
-
-    # Joint Limits
-    joint_limits_yaml = {
-        "robot_description_planning": load_yaml(
-            "aubo_moveit_config", "config/joint_limits.yaml"
         )
     }
 
@@ -114,13 +52,8 @@ def generate_launch_description():
         name="basic_control_node",
         output="screen",
         parameters=[
-            robot_description,
-            robot_description_semantic,
-            kinematics_yaml,
-            joint_limits_yaml,
+            robot_description_semantic,  # 只加载 semantic，description 从 topic 获取
         ],
     )
 
-    nodes_to_start = [moveit_control_node]
-
-    return LaunchDescription(declared_arguments + nodes_to_start)
+    return LaunchDescription([moveit_control_node])

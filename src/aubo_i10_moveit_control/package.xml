@@ -3,7 +3,7 @@
 <package format="3">
   <name>aubo_i10_moveit_control</name>
   <version>1.0.0</version>
-  <description>AUBO i10 基于MoveIt2的机械臂仿真控制包</description>
+  <description>AUBO i10 基于MoveIt2的机械臂控制包</description>
   <maintainer email="user@todo.todo">xuhongwei</maintainer>
   <license>Apache-2.0</license>
 

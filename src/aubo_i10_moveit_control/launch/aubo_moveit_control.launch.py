@@ -2,12 +2,12 @@
 # -*- coding: utf-8 -*-
 
 """
-AUBO i10 MoveIt2仿真完整启动文件
+AUBO i10 MoveIt2实体机械臂完整启动文件
 
-本文件合并了ROS2 Control和MoveIt2的启动，提供一键启动完整仿真环境。
+本文件合并了ROS2 Control和MoveIt2的启动，提供一键启动完整控制环境。
 
 【功能】
-- 启动ROS2 Control节点（fake_hardware模式）
+- 启动ROS2 Control节点（连接实体机械臂）
 - 启动Joint State Broadcaster
 - 启动Joint Trajectory Controller
 - 启动Robot State Publisher
@@ -15,8 +15,8 @@ AUBO i10 MoveIt2仿真完整启动文件
 - 启动RViz可视化
 
 【使用方法】
-终端1: 启动完整仿真环境（默认aubo_i10）
-  ros2 launch aubo_i10_moveit_control aubo_moveit_sim.launch.py
+终端1: 启动完整控制环境（默认aubo_i10，IP已硬编码为192.168.1.60）
+  ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 
 终端2: 启动控制节点
   ros2 launch aubo_i10_moveit_control basic_control.launch.py        # 基础控制演示
@@ -24,8 +24,8 @@ AUBO i10 MoveIt2仿真完整启动文件
 
 【参数】
 - aubo_type: 机器人型号（默认: aubo_i10，可选: aubo_i5, aubo_i20等）
-- use_fake_hardware: 使用虚拟硬件（默认: true，仿真模式）
-- robot_ip: 真实机器人IP（仅use_fake_hardware=false时使用）
+- use_fake_hardware: 使用虚拟硬件（默认: false，实体机械臂模式）
+- robot_ip: 实体机器人IP地址（默认: 192.168.1.60，已硬编码）
 """
 
 from ament_index_python.packages import get_package_share_directory
@@ -70,16 +70,16 @@ def generate_launch_description():
     declared_arguments.append(
         DeclareLaunchArgument(
             "use_fake_hardware",
-            default_value="true",
-            description="使用虚拟硬件进行仿真",
+            default_value="false",
+            description="使用虚拟硬件进行仿真（false表示连接实体机械臂）",
         )
     )
 
     declared_arguments.append(
         DeclareLaunchArgument(
             "robot_ip",
-            default_value="192.168.1.100",
-            description="真实机器人IP地址（仅use_fake_hardware=false时使用）",
+            default_value="192.168.1.60",
+            description="实体机器人IP地址（已硬编码为192.168.1.60）",
         )
     )
 
