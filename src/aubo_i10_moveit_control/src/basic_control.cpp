@@ -89,13 +89,17 @@ int main(int argc, char *argv[])
     // 初始化MoveGroup接口（构造函数会自动等待服务就绪）
     move_group = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node, "manipulator");
     move_group->setPlanningTime(10.0);
-    move_group->setMaxVelocityScalingFactor(0.3);
-    move_group->setMaxAccelerationScalingFactor(0.3);
+    move_group->setMaxVelocityScalingFactor(0.05);
+    move_group->setMaxAccelerationScalingFactor(0.05);
+
+    // 设置规划算法为 TRRT (Transition-based RRT)
+    move_group->setPlannerId("TRRTkConfigDefault");
 
     RCLCPP_INFO(node->get_logger(), "======== 机器人信息 ========");
     RCLCPP_INFO(node->get_logger(), "规划组: %s", move_group->getName().c_str());
     RCLCPP_INFO(node->get_logger(), "参考坐标系: %s", move_group->getPlanningFrame().c_str());
     RCLCPP_INFO(node->get_logger(), "末端执行器: %s", move_group->getEndEffectorLink().c_str());
+    RCLCPP_INFO(node->get_logger(), "规划算法: %s", move_group->getPlannerId().c_str());
     RCLCPP_INFO(node->get_logger(), "============================\n");
 
     // 启动后台spin线程
