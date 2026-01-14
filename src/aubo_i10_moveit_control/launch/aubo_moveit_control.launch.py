@@ -30,7 +30,8 @@ AUBO i10 MoveIt2实体机械臂完整启动文件
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, TimerAction, RegisterEventHandler
+from launch.event_handlers import OnProcessStart
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import (
     Command,
@@ -286,22 +287,36 @@ def generate_launch_description():
         output="screen",
     )
 
-    # 延迟启动MoveGroup（等待控制器启动）
+    # 延迟启动MoveGroup（给控制器一点启动时间）
     delayed_move_group = TimerAction(
-        period=3.0,
+        period=5.0,  # 5秒足够让控制器开始发布
         actions=[move_group_node],
     )
 
-    # 延迟启动场景设置节点（等待MoveGroup启动）
-    delayed_scene_setup = TimerAction(
-        period=6.0,
-        actions=[scene_setup_node],
+    # 当MoveGroup启动后，再启动场景设置（事件驱动）
+    scene_setup_after_move_group = RegisterEventHandler(
+        event_handler=OnProcessStart(
+            target_action=move_group_node,
+            on_start=[
+                TimerAction(
+                    period=3.0,  # MoveGroup启动后3秒
+                    actions=[scene_setup_node],
+                )
+            ],
+        )
     )
 
-    # 延迟启动RViz（等待MoveGroup启动）
-    delayed_rviz = TimerAction(
-        period=5.0,
-        actions=[rviz_node],
+    # 当MoveGroup启动后，再启动RViz
+    rviz_after_move_group = RegisterEventHandler(
+        event_handler=OnProcessStart(
+            target_action=move_group_node,
+            on_start=[
+                TimerAction(
+                    period=2.0,  # MoveGroup启动后2秒
+                    actions=[rviz_node],
+                )
+            ],
+        )
     )
 
     nodes_to_start = [
@@ -313,8 +328,9 @@ def generate_launch_description():
         static_tf_node,
         # MoveIt2相关（延迟启动）
         delayed_move_group,
-        delayed_scene_setup,
-        delayed_rviz,
+        # 事件驱动启动（在MoveGroup启动后）
+        scene_setup_after_move_group,
+        rviz_after_move_group,
     ]
 
     return LaunchDescription(declared_arguments + nodes_to_start)

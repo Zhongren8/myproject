@@ -47,6 +47,10 @@ ament_target_dependencies(scene_setup_node
   moveit_ros_planning_interface
   moveit_core
   geometry_msgs
+  nav_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
 )
 
 # 安装可执行文件

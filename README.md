@@ -82,9 +82,15 @@ AUBO_i10/
 
 ### 场景设置（Scene Setup Node）
 
-自动添加碰撞对象：
+**功能：**
+- 自动添加碰撞对象到规划场景
+- 通过ACM（Allowed Collision Matrix）禁用底盘与桌面的碰撞检测
+- 实时采集并发布机械臂末端轨迹（话题：`/ee_trajectory`）
+
+**碰撞对象：**
 - **桌面**：1.0m × 2.0m × 0.05m（机械臂位于桌子中心，x=0, y=0）
 - **后墙**：2m × 2m × 0.05m（位于 x=-1.2m，机械臂后方1.2米）
+- **碰撞检查**：base_link与桌面之间的碰撞检查已禁用（底座安装在桌面上）
 
 ### 控制程序（直接使用 MoveIt2 API）
 
@@ -215,6 +221,9 @@ ros2 topic echo /move_group/status
 
 # 查看规划场景信息（障碍物）
 ros2 topic echo /monitored_planning_scene
+
+# 查看末端轨迹（由scene_setup_node发布）
+ros2 topic echo /ee_trajectory
 
 # 查看控制器列表
 ros2 control list_controllers
