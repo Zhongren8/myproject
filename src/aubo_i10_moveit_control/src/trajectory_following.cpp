@@ -64,8 +64,8 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
             }
         }
 
-        // 检查是否有6个值 (x, y, z, roll, pitch, yaw)
-        if (values.size() == 6)
+        // 检查是否至少有3个值 (x, y, z)，忽略姿态
+        if (values.size() >= 3)
         {
             geometry_msgs::msg::Pose pose;
 
@@ -74,16 +74,17 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
             pose.position.y = values[1] / 1000.0;
             pose.position.z = values[2] / 1000.0;
 
-            // CSV中已经是弧度
+            // 固定姿态：末端竖直向下
+            // roll=π, pitch=0, yaw=0 表示末端竖直向下
             tf2::Quaternion q;
-            q.setRPY(values[3], values[4], values[5]);
+            q.setRPY(M_PI, 0.0, 0.0);
             pose.orientation = tf2::toMsg(q);
 
             poses.push_back(pose);
         }
         else
         {
-            RCLCPP_WARN(node->get_logger(), "第%d行数据格式不正确 (需要6个值)", line_count);
+            RCLCPP_WARN(node->get_logger(), "第%d行数据格式不正确 (至少需要3个值)", line_count);
         }
     }
 
@@ -124,7 +125,7 @@ int main(int argc, char *argv[])
                             { executor.spin(); });
 
     // 步骤2: 从CSV文件加载轨迹
-    RCLCPP_INFO(node->get_logger(), "[步骤2/5] 从CSV文件加载轨迹");
+    RCLCPP_INFO(node->get_logger(), "[步骤2/5] 从CSV文件加载轨迹 (仅使用xyz坐标)");
     std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
 
