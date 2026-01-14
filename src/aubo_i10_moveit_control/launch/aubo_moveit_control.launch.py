@@ -278,10 +278,24 @@ def generate_launch_description():
         arguments=["0.0", "0.0", "0.0", "0.0", "0.0", "0.0", "world", "base_link"],
     )
 
+    # 场景设置节点（添加障碍物）
+    scene_setup_node = Node(
+        package="aubo_i10_moveit_control",
+        executable="scene_setup_node",
+        name="scene_setup_node",
+        output="screen",
+    )
+
     # 延迟启动MoveGroup（等待控制器启动）
     delayed_move_group = TimerAction(
         period=3.0,
         actions=[move_group_node],
+    )
+
+    # 延迟启动场景设置节点（等待MoveGroup启动）
+    delayed_scene_setup = TimerAction(
+        period=6.0,
+        actions=[scene_setup_node],
     )
 
     # 延迟启动RViz（等待MoveGroup启动）
@@ -299,6 +313,7 @@ def generate_launch_description():
         static_tf_node,
         # MoveIt2相关（延迟启动）
         delayed_move_group,
+        delayed_scene_setup,
         delayed_rviz,
     ]
 
