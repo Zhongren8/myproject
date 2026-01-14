@@ -33,9 +33,15 @@ ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 # 新终端：基础控制演示
 ros2 launch aubo_i10_moveit_control basic_control.launch.py
 
-# 或：椭圆轨迹跟随演示
+# 或：CSV轨迹跟随演示（从文件读取645个轨迹点）
 ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 ```
+
+**CSV轨迹文件：** `trajectory/trajectory_radians.csv`
+- 格式：每行6个值（x,y,z,roll,pitch,yaw）
+- 单位：xyz为mm，rpy为弧度
+- 点数：645个轨迹点
+- 速度：3%（较慢，确保平稳）
 
 ⚠️ **启动前检查：**
 - ✅ 机械臂已上电并连接到 192.168.1.60
@@ -58,11 +64,13 @@ AUBO_i10/
 │       ├── src/
 │       │   ├── scene_setup_node.cpp       # 场景设置（障碍物）
 │       │   ├── basic_control.cpp          # 基础控制演示
-│       │   └── trajectory_following.cpp   # 轨迹跟随演示
+│       │   └── trajectory_following.cpp   # CSV轨迹跟随
 │       ├── launch/
 │       │   └── aubo_moveit_control.launch.py  # 一键启动
 │       └── CMakeLists.txt
 │
+├── trajectory/                        # 轨迹数据文件
+│   └── trajectory_radians.csv         # 645个轨迹点(x,y,z,r,p,y)
 ├── build/                             # 编译输出
 ├── install/                           # 安装目录
 └── log/                               # 日志

@@ -1,6 +1,6 @@
 /**
  * @file trajectory_following.cpp
- * @brief 笛卡尔空间轨迹跟随节点 - 让机械臂沿椭圆弧运动
+ * @brief 笛卡尔空间轨迹跟随节点 - 从CSV文件读取轨迹点
  */
 
 #include <rclcpp/rclcpp.hpp>
@@ -9,50 +9,82 @@
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
-#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
 #include <memory>
 #include <thread>
 
 using moveit::planning_interface::MoveGroupInterface;
 
 /**
- * @brief 生成椭圆弧形状的PoseArray
+ * @brief 从CSV文件读取轨迹点 (格式: x,y,z,roll,pitch,yaw)
+ * @param csv_path CSV文件路径
+ * @return 位姿数组，如果读取失败返回空数组
  */
-geometry_msgs::msg::PoseArray generateEllipseArcTrajectory(
-    rclcpp::Node::SharedPtr node,
-    const geometry_msgs::msg::Pose &center_pose,
-    double major_axis,
-    double minor_axis,
-    int num_points,
-    double start_angle = 0.0,
-    double end_angle = 2 * M_PI)
+std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
+    const std::string &csv_path,
+    rclcpp::Node::SharedPtr node)
 {
-    geometry_msgs::msg::PoseArray pose_array;
-    pose_array.header.frame_id = "base_link";
-    pose_array.header.stamp = node->now();
+    std::vector<geometry_msgs::msg::Pose> poses;
+    std::ifstream file(csv_path);
 
-    // 定义Z轴向下的四元数
-    tf2::Quaternion q_down;
-    q_down.setRPY(M_PI, 0.0, 0.0);
-    geometry_msgs::msg::Quaternion z_down_orientation = tf2::toMsg(q_down);
-
-    // 生成椭圆弧上的离散点
-    for (int i = 0; i < num_points; ++i)
+    if (!file.is_open())
     {
-        double angle = start_angle + (end_angle - start_angle) * i / (num_points - 1);
-        double x = major_axis * cos(angle);
-        double y = minor_axis * sin(angle);
-
-        geometry_msgs::msg::Pose pose;
-        pose.position.x = center_pose.position.x + x;
-        pose.position.y = center_pose.position.y + y;
-        pose.position.z = center_pose.position.z;
-        pose.orientation = z_down_orientation;
-
-        pose_array.poses.push_back(pose);
+        RCLCPP_ERROR(node->get_logger(), "无法打开CSV文件: %s", csv_path.c_str());
+        return poses;
     }
 
-    return pose_array;
+    std::string line;
+    int line_count = 0;
+    while (std::getline(file, line))
+    {
+        line_count++;
+        std::stringstream ss(line);
+        std::string item;
+        std::vector<double> values;
+
+        // 解析逗号分隔的值
+        while (std::getline(ss, item, ','))
+        {
+            try
+            {
+                values.push_back(std::stod(item));
+            }
+            catch (const std::exception &e)
+            {
+                RCLCPP_WARN(node->get_logger(), "第%d行解析错误: %s", line_count, e.what());
+                break;
+            }
+        }
+
+        // 检查是否有6个值 (x, y, z, roll, pitch, yaw)
+        if (values.size() == 6)
+        {
+            geometry_msgs::msg::Pose pose;
+
+            // CSV中单位是mm，转换为m
+            pose.position.x = values[0] / 1000.0;
+            pose.position.y = values[1] / 1000.0;
+            pose.position.z = values[2] / 1000.0;
+
+            // CSV中已经是弧度
+            tf2::Quaternion q;
+            q.setRPY(values[3], values[4], values[5]);
+            pose.orientation = tf2::toMsg(q);
+
+            poses.push_back(pose);
+        }
+        else
+        {
+            RCLCPP_WARN(node->get_logger(), "第%d行数据格式不正确 (需要6个值)", line_count);
+        }
+    }
+
+    file.close();
+    RCLCPP_INFO(node->get_logger(), "成功从CSV加载 %zu 个轨迹点", poses.size());
+    return poses;
 }
 
 int main(int argc, char *argv[])
@@ -61,16 +93,16 @@ int main(int argc, char *argv[])
 
     // 创建节点
     auto node = std::make_shared<rclcpp::Node>("trajectory_following_node");
-    RCLCPP_INFO(node->get_logger(), "[步骤1/5] 椭圆轨迹跟随节点启动...");
+    RCLCPP_INFO(node->get_logger(), "[步骤1/4] CSV轨迹跟随节点启动...");
 
     // 创建 MoveGroupInterface (使用配置文件中的默认规划器: TRRT)
     auto move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
 
-    // 设置速度和加速度
-    move_group->setMaxVelocityScalingFactor(0.05);
-    move_group->setMaxAccelerationScalingFactor(0.05);
+    // 设置较慢的速度和加速度以保证平稳运动
+    move_group->setMaxVelocityScalingFactor(0.03);     // 降低到3%速度
+    move_group->setMaxAccelerationScalingFactor(0.03); // 降低到3%加速度
 
-    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成");
+    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成 (速度: 3%%)");
 
     // 创建executor用于非阻塞spin
     rclcpp::executors::SingleThreadedExecutor executor;
@@ -78,60 +110,89 @@ int main(int argc, char *argv[])
     std::thread spin_thread([&executor]()
                             { executor.spin(); });
 
-    // 步骤2: 读取末端当前位姿作为椭圆中心
-    RCLCPP_INFO(node->get_logger(), "[步骤2/5] 读取末端当前位姿作为椭圆中心");
-    geometry_msgs::msg::Pose current_pose = move_group->getCurrentPose().pose;
-    RCLCPP_INFO(node->get_logger(), "当前末端位置: [%.3f, %.3f, %.3f]",
-                current_pose.position.x,
-                current_pose.position.y,
-                current_pose.position.z);
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    // 步骤2: 从CSV文件加载轨迹
+    RCLCPP_INFO(node->get_logger(), "[步骤2/4] 从CSV文件加载轨迹");
+    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
+    std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
 
-    // 步骤3: 生成以当前位置为中心的椭圆轨迹
-    RCLCPP_INFO(node->get_logger(), "[步骤3/5] 生成以当前位置为中心的椭圆轨迹");
-    double major_axis = 0.15;
-    double minor_axis = 0.10;
-    int num_points = 50;
-    geometry_msgs::msg::PoseArray ellipse_poses = generateEllipseArcTrajectory(
-        node, current_pose, major_axis, minor_axis, num_points);
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-
-    // 步骤4: 执行笛卡尔轨迹
-    RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔椭圆轨迹");
-    std::vector<geometry_msgs::msg::Pose> waypoints(ellipse_poses.poses.begin(), ellipse_poses.poses.end());
-
-    moveit_msgs::msg::RobotTrajectory trajectory;
-    double fraction = move_group->computeCartesianPath(waypoints, 0.01, 0.0, trajectory);
-    RCLCPP_INFO(node->get_logger(), "路径规划完成度: %.1f%%", fraction * 100.0);
-
-    if (fraction > 0.99)
+    if (waypoints.empty())
     {
-        MoveGroupInterface::Plan plan;
-        plan.trajectory_ = trajectory;
-        move_group->execute(plan);
-        RCLCPP_INFO(node->get_logger(), "✓ 椭圆轨迹执行完成");
+        RCLCPP_ERROR(node->get_logger(), "✗ 未能加载任何轨迹点，退出");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
+    }
+
+    RCLCPP_INFO(node->get_logger(), "✓ 加载了 %zu 个轨迹点", waypoints.size());
+    RCLCPP_INFO(node->get_logger(), "  首点: [%.3f, %.3f, %.3f]m",
+                waypoints.front().position.x,
+                waypoints.front().position.y,
+                waypoints.front().position.z);
+    RCLCPP_INFO(node->get_logger(), "  末点: [%.3f, %.3f, %.3f]m",
+                waypoints.back().position.x,
+                waypoints.back().position.y,
+                waypoints.back().position.z);
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+
+    // 步骤3: 移动到轨迹起点
+    RCLCPP_INFO(node->get_logger(), "[步骤3/4] 移动到轨迹起点");
+    move_group->setPoseTarget(waypoints[0]);
+
+    MoveGroupInterface::Plan start_plan;
+    auto success = (move_group->plan(start_plan) == moveit::core::MoveItErrorCode::SUCCESS);
+
+    if (success)
+    {
+        move_group->execute(start_plan);
+        RCLCPP_INFO(node->get_logger(), "✓ 已到达轨迹起点");
     }
     else
     {
-        RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔轨迹规划不完整");
+        RCLCPP_ERROR(node->get_logger(), "✗ 无法到达轨迹起点");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
     }
-    std::this_thread::sleep_for(std::chrono::seconds(1));
+    std::this_thread::sleep_for(std::chrono::seconds(2));
 
-    // 步骤5: 返回初始位置
-    RCLCPP_INFO(node->get_logger(), "[步骤5/5] 返回初始位置");
-    std::vector<geometry_msgs::msg::Pose> return_waypoints;
-    return_waypoints.push_back(current_pose);
+    // 步骤4: 执行笛卡尔轨迹
+    RCLCPP_INFO(node->get_logger(), "[步骤4/4] 执行CSV轨迹 (共%zu个点)", waypoints.size());
+    moveit_msgs::msg::RobotTrajectory trajectory;
 
-    fraction = move_group->computeCartesianPath(return_waypoints, 0.01, 0.0, trajectory);
-    if (fraction > 0.99)
+    // 使用较小的步长(0.01m = 10mm)以确保平滑轨迹
+    double eef_step = 0.01;
+    double jump_threshold = 0.0; // 禁用跳跃检测
+
+    double fraction = move_group->computeCartesianPath(waypoints, eef_step, jump_threshold, trajectory);
+    RCLCPP_INFO(node->get_logger(), "笛卡尔路径规划完成度: %.1f%%", fraction * 100.0);
+
+    if (fraction > 0.95) // 允许95%以上即可
     {
         MoveGroupInterface::Plan plan;
         plan.trajectory_ = trajectory;
-        move_group->execute(plan);
-        RCLCPP_INFO(node->get_logger(), "✓ 返回初始位置完成");
+
+        RCLCPP_INFO(node->get_logger(), "开始执行轨迹...");
+        auto result = move_group->execute(plan);
+
+        if (result == moveit::core::MoveItErrorCode::SUCCESS)
+        {
+            RCLCPP_INFO(node->get_logger(), "✓ CSV轨迹执行完成！");
+        }
+        else
+        {
+            RCLCPP_ERROR(node->get_logger(), "✗ 轨迹执行失败");
+        }
+    }
+    else
+    {
+        RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔轨迹规划不完整 (%.1f%%)，无法执行", fraction * 100.0);
     }
 
-    RCLCPP_INFO(node->get_logger(), "椭圆轨迹跟随完成！");
+    RCLCPP_INFO(node->get_logger(), "CSV轨迹跟随任务完成！");
 
     // 正确关闭
     executor.cancel();
