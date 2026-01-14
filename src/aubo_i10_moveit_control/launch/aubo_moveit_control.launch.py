@@ -143,7 +143,7 @@ def generate_launch_description():
         parameters=[robot_description],
     )
 
-    # Joint State Broadcaster
+    # Joint State Broadcaster (延迟启动，等待control_node就绪)
     joint_state_broadcaster_spawner = Node(
         package="controller_manager",
         executable="spawner",
@@ -151,14 +151,22 @@ def generate_launch_description():
             "joint_state_broadcaster",
             "--controller-manager",
             "/controller_manager",
+            "--controller-manager-timeout",
+            "30",  # 增加超时时间到30秒
         ],
     )
 
-    # Joint Trajectory Controller
+    # Joint Trajectory Controller (延迟启动，等待control_node就绪)
     joint_trajectory_controller_spawner = Node(
         package="controller_manager",
         executable="spawner",
-        arguments=["joint_trajectory_controller", "-c", "/controller_manager"],
+        arguments=[
+            "joint_trajectory_controller",
+            "-c",
+            "/controller_manager",
+            "--controller-manager-timeout",
+            "30",  # 增加超时时间到30秒
+        ],
     )
 
     # ============ 第二部分：MoveIt2 ============
@@ -229,7 +237,7 @@ def generate_launch_description():
             "attached_collision_object_topic": "/move_group/planning_scene_monitor",
             "publish_planning_scene_topic": "/move_group/publish_planning_scene",
             "monitored_planning_scene_topic": "/move_group/monitored_planning_scene",
-            "wait_for_initial_state_timeout": 10.0,
+            "wait_for_initial_state_timeout": 30.0,  # 增加到30秒，确保等待joint_states
         },
     }
 
@@ -287,9 +295,28 @@ def generate_launch_description():
         output="screen",
     )
 
-    # 延迟启动MoveGroup（给控制器一点启动时间）
+    # 延迟启动控制器spawners（给control_node足够的初始化时间）
+    delayed_joint_state_broadcaster = TimerAction(
+        period=3.0,  # control_node启动后3秒再spawn broadcaster
+        actions=[joint_state_broadcaster_spawner],
+    )
+
+    # 在joint_state_broadcaster之后启动joint_trajectory_controller
+    delayed_joint_trajectory_controller = RegisterEventHandler(
+        event_handler=OnProcessStart(
+            target_action=joint_state_broadcaster_spawner,
+            on_start=[
+                TimerAction(
+                    period=2.0,  # broadcaster启动后2秒
+                    actions=[joint_trajectory_controller_spawner],
+                )
+            ],
+        )
+    )
+
+    # 延迟启动MoveGroup（给控制器足够启动时间，确保joint_states已发布）
     delayed_move_group = TimerAction(
-        period=5.0,  # 5秒足够让控制器开始发布
+        period=8.0,  # 增加到8秒：control_node(0s) -> broadcaster(3s) -> controller(5s) -> movegroup(8s)
         actions=[move_group_node],
     )
 
@@ -299,7 +326,7 @@ def generate_launch_description():
             target_action=move_group_node,
             on_start=[
                 TimerAction(
-                    period=3.0,  # MoveGroup启动后3秒
+                    period=5.0,  # MoveGroup启动后5秒（增加等待时间，确保MoveGroup完全就绪）
                     actions=[scene_setup_node],
                 )
             ],
@@ -312,7 +339,7 @@ def generate_launch_description():
             target_action=move_group_node,
             on_start=[
                 TimerAction(
-                    period=2.0,  # MoveGroup启动后2秒
+                    period=3.0,  # MoveGroup启动后3秒（增加等待时间）
                     actions=[rviz_node],
                 )
             ],
@@ -320,17 +347,18 @@ def generate_launch_description():
     )
 
     nodes_to_start = [
-        # ROS2 Control相关
-        control_node,
-        robot_state_pub_node,
-        joint_state_broadcaster_spawner,
-        joint_trajectory_controller_spawner,
-        static_tf_node,
-        # MoveIt2相关（延迟启动）
-        delayed_move_group,
+        # ROS2 Control相关（按顺序启动）
+        control_node,                           # 0s: 立即启动
+        robot_state_pub_node,                   # 0s: 立即启动
+        static_tf_node,                         # 0s: 立即启动
+        # 控制器（延迟启动，等待control_node就绪）
+        delayed_joint_state_broadcaster,        # 3s: 等待control_node初始化
+        delayed_joint_trajectory_controller,    # 5s: 等待broadcaster就绪
+        # MoveIt2相关（延迟启动，确保控制器已就绪）
+        delayed_move_group,                     # 8s: 确保joint_states已发布
         # 事件驱动启动（在MoveGroup启动后）
-        scene_setup_after_move_group,
-        rviz_after_move_group,
+        scene_setup_after_move_group,           # 13s: MoveGroup完全就绪后
+        rviz_after_move_group,                  # 11s: MoveGroup基本就绪后
     ]
 
     return LaunchDescription(declared_arguments + nodes_to_start)
