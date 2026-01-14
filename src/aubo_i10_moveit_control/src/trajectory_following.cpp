@@ -7,6 +7,7 @@
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit_visual_tools/moveit_visual_tools.h>
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <tf2/LinearMath/Quaternion.h>
@@ -106,7 +107,7 @@ int main(int argc, char *argv[])
     move_group->setMaxVelocityScalingFactor(0.03);     // 降低到3%速度
     move_group->setMaxAccelerationScalingFactor(0.03); // 降低到3%加速度
 
-    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成 (速度: 3%%)");
+    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成 (速度: 0.6%%)");
 
     // 创建MoveItVisualTools用于在RViz中显示轨迹
     moveit_visual_tools::MoveItVisualTools visual_tools(
@@ -152,49 +153,73 @@ int main(int argc, char *argv[])
     visual_tools.trigger();
     std::this_thread::sleep_for(std::chrono::seconds(2));
 
-    // 步骤3: 移动到轨迹起点
+    // 步骤3: 移动到轨迹起点（使用笛卡尔路径规划）
     RCLCPP_INFO(node->get_logger(), "[步骤3/5] 移动到轨迹起点");
-    move_group->setPoseTarget(waypoints[0]);
 
-    MoveGroupInterface::Plan start_plan;
-    auto success = (move_group->plan(start_plan) == moveit::core::MoveItErrorCode::SUCCESS);
+    // 获取当前末端执行器位姿
+    geometry_msgs::msg::PoseStamped current_pose_stamped = move_group->getCurrentPose();
+    geometry_msgs::msg::Pose current_pose = current_pose_stamped.pose;
 
-    if (success)
+    RCLCPP_INFO(node->get_logger(), "当前位姿: [%.3f, %.3f, %.3f]m",
+                current_pose.position.x, current_pose.position.y, current_pose.position.z);
+    RCLCPP_INFO(node->get_logger(), "目标位姿: [%.3f, %.3f, %.3f]m",
+                waypoints[0].position.x, waypoints[0].position.y, waypoints[0].position.z);
+
+    // 创建从当前位姿到起点的笛卡尔路径
+    std::vector<geometry_msgs::msg::Pose> approach_waypoints;
+    approach_waypoints.push_back(current_pose);
+    approach_waypoints.push_back(waypoints[0]);
+
+    // 使用笛卡尔路径规划
+    moveit_msgs::msg::RobotTrajectory approach_trajectory;
+    move_group->setStartStateToCurrentState();
+
+    double fraction = move_group->computeCartesianPath(
+        approach_waypoints,
+        0.01, // 1cm步长
+        0.0,  // 禁用跳跃检测
+        approach_trajectory);
+
+    if (fraction < 0.99)
     {
-        // 在RViz中显示起点移动轨迹
-        visual_tools.publishTrajectoryLine(start_plan.trajectory_,
-                                           move_group->getCurrentState()->getJointModelGroup("manipulator"));
-        visual_tools.trigger();
-
-        RCLCPP_INFO(node->get_logger(), "按RViz中的 'Next' 按钮执行移动到起点...");
-        visual_tools.prompt("按 Next 移动到轨迹起点");
-
-        move_group->execute(start_plan);
-        RCLCPP_INFO(node->get_logger(), "✓ 已到达轨迹起点");
-    }
-    else
-    {
-        RCLCPP_ERROR(node->get_logger(), "✗ 无法规划到轨迹起点");
+        RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔路径规划失败 (完成度: %.1f%%)，退出", fraction * 100.0);
         executor.cancel();
         if (spin_thread.joinable())
             spin_thread.join();
         rclcpp::shutdown();
         return 1;
     }
+
+    // 笛卡尔路径规划成功
+    RCLCPP_INFO(node->get_logger(), "✓ 笛卡尔路径规划成功 (完成度: %.1f%%)", fraction * 100.0);
+    MoveGroupInterface::Plan start_plan;
+    start_plan.trajectory_ = approach_trajectory;
+
+    // 在RViz中显示起点移动轨迹
+    visual_tools.publishTrajectoryLine(start_plan.trajectory_,
+                                       move_group->getCurrentState()->getJointModelGroup("manipulator"));
+    visual_tools.trigger();
+
+    RCLCPP_INFO(node->get_logger(), "按RViz中的 'Next' 按钮执行移动到起点...");
+    visual_tools.prompt("按 Next 移动到轨迹起点");
+
+    move_group->execute(start_plan);
+    RCLCPP_INFO(node->get_logger(), "✓ 已到达轨迹起点");
+
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
     // 步骤4: 规划笛卡尔轨迹
     RCLCPP_INFO(node->get_logger(), "[步骤4/5] 规划CSV轨迹 (共%zu个点)", waypoints.size());
+
     moveit_msgs::msg::RobotTrajectory trajectory;
 
-    // 使用较小的步长(0.005m = 5mm)以确保平滑轨迹
-    double eef_step = 0.005;
-    double jump_threshold = 0.0; // 禁用跳跃检测
+    double eef_step = 0.01; // 10mm步长
+    double jump_threshold = 0.0;
 
-    double fraction = move_group->computeCartesianPath(waypoints, eef_step, jump_threshold, trajectory);
-    RCLCPP_INFO(node->get_logger(), "笛卡尔路径规划完成度: %.1f%%", fraction * 100.0);
+    double trajectory_fraction = move_group->computeCartesianPath(waypoints, eef_step, jump_threshold, trajectory);
+    RCLCPP_INFO(node->get_logger(), "笛卡尔路径规划完成度: %.1f%%", trajectory_fraction * 100.0);
 
-    if (fraction > 0.95) // 允许95%以上即可
+    if (trajectory_fraction > 0.95) // 允许95%以上即可
     {
         MoveGroupInterface::Plan plan;
         plan.trajectory_ = trajectory;
@@ -237,9 +262,9 @@ int main(int argc, char *argv[])
     }
     else
     {
-        RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔轨迹规划不完整 (%.1f%%)，无法执行", fraction * 100.0);
+        RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔轨迹规划不完整 (%.1f%%)，无法执行", trajectory_fraction * 100.0);
         visual_tools.publishText(Eigen::Isometry3d::Identity(),
-                                 "轨迹规划失败: " + std::to_string(fraction * 100.0) + "%",
+                                 "轨迹规划失败: " + std::to_string(trajectory_fraction * 100.0) + "%",
                                  rvt::RED, rvt::XLARGE);
         visual_tools.trigger();
     }
