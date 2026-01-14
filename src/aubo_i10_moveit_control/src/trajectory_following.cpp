@@ -1,12 +1,14 @@
 /**
  * @file trajectory_following.cpp
- * @brief 笛卡尔空间轨迹跟随节点 - 从CSV文件读取轨迹点
+ * @brief 笛卡尔空间轨迹跟随节点 - 从CSV文件读取轨迹点，可视化后等待确认执行
  */
 
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
+#include <moveit_visual_tools/moveit_visual_tools.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_array.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <fstream>
@@ -15,8 +17,10 @@
 #include <string>
 #include <memory>
 #include <thread>
+#include <atomic>
 
 using moveit::planning_interface::MoveGroupInterface;
+namespace rvt = rviz_visual_tools;
 
 /**
  * @brief 从CSV文件读取轨迹点 (格式: x,y,z,roll,pitch,yaw)
@@ -93,7 +97,7 @@ int main(int argc, char *argv[])
 
     // 创建节点
     auto node = std::make_shared<rclcpp::Node>("trajectory_following_node");
-    RCLCPP_INFO(node->get_logger(), "[步骤1/4] CSV轨迹跟随节点启动...");
+    RCLCPP_INFO(node->get_logger(), "[步骤1/5] CSV轨迹跟随节点启动...");
 
     // 创建 MoveGroupInterface (使用配置文件中的默认规划器: TRRT)
     auto move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
@@ -104,6 +108,14 @@ int main(int argc, char *argv[])
 
     RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成 (速度: 3%%)");
 
+    // 创建MoveItVisualTools用于在RViz中显示轨迹
+    moveit_visual_tools::MoveItVisualTools visual_tools(
+        node, "base_link", "trajectory_visualization",
+        move_group->getRobotModel());
+
+    visual_tools.deleteAllMarkers();
+    visual_tools.loadRemoteControl(); // 加载RViz面板控制（Next按钮）
+
     // 创建executor用于非阻塞spin
     rclcpp::executors::SingleThreadedExecutor executor;
     executor.add_node(node);
@@ -111,7 +123,7 @@ int main(int argc, char *argv[])
                             { executor.spin(); });
 
     // 步骤2: 从CSV文件加载轨迹
-    RCLCPP_INFO(node->get_logger(), "[步骤2/4] 从CSV文件加载轨迹");
+    RCLCPP_INFO(node->get_logger(), "[步骤2/5] 从CSV文件加载轨迹");
     std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
 
@@ -134,10 +146,14 @@ int main(int argc, char *argv[])
                 waypoints.back().position.x,
                 waypoints.back().position.y,
                 waypoints.back().position.z);
+
+    // 在RViz中显示轨迹路径点
+    visual_tools.publishPath(waypoints, rvt::LIME_GREEN, rvt::SMALL);
+    visual_tools.trigger();
     std::this_thread::sleep_for(std::chrono::seconds(2));
 
     // 步骤3: 移动到轨迹起点
-    RCLCPP_INFO(node->get_logger(), "[步骤3/4] 移动到轨迹起点");
+    RCLCPP_INFO(node->get_logger(), "[步骤3/5] 移动到轨迹起点");
     move_group->setPoseTarget(waypoints[0]);
 
     MoveGroupInterface::Plan start_plan;
@@ -145,26 +161,34 @@ int main(int argc, char *argv[])
 
     if (success)
     {
+        // 在RViz中显示起点移动轨迹
+        visual_tools.publishTrajectoryLine(start_plan.trajectory_,
+                                           move_group->getCurrentState()->getJointModelGroup("manipulator"));
+        visual_tools.trigger();
+
+        RCLCPP_INFO(node->get_logger(), "按RViz中的 'Next' 按钮执行移动到起点...");
+        visual_tools.prompt("按 Next 移动到轨迹起点");
+
         move_group->execute(start_plan);
         RCLCPP_INFO(node->get_logger(), "✓ 已到达轨迹起点");
     }
     else
     {
-        RCLCPP_ERROR(node->get_logger(), "✗ 无法到达轨迹起点");
+        RCLCPP_ERROR(node->get_logger(), "✗ 无法规划到轨迹起点");
         executor.cancel();
         if (spin_thread.joinable())
             spin_thread.join();
         rclcpp::shutdown();
         return 1;
     }
-    std::this_thread::sleep_for(std::chrono::seconds(2));
+    std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // 步骤4: 执行笛卡尔轨迹
-    RCLCPP_INFO(node->get_logger(), "[步骤4/4] 执行CSV轨迹 (共%zu个点)", waypoints.size());
+    // 步骤4: 规划笛卡尔轨迹
+    RCLCPP_INFO(node->get_logger(), "[步骤4/5] 规划CSV轨迹 (共%zu个点)", waypoints.size());
     moveit_msgs::msg::RobotTrajectory trajectory;
 
-    // 使用较小的步长(0.01m = 10mm)以确保平滑轨迹
-    double eef_step = 0.01;
+    // 使用较小的步长(0.005m = 5mm)以确保平滑轨迹
+    double eef_step = 0.005;
     double jump_threshold = 0.0; // 禁用跳跃检测
 
     double fraction = move_group->computeCartesianPath(waypoints, eef_step, jump_threshold, trajectory);
@@ -175,21 +199,49 @@ int main(int argc, char *argv[])
         MoveGroupInterface::Plan plan;
         plan.trajectory_ = trajectory;
 
+        // 在RViz中显示规划的轨迹（包含动画）
+        RCLCPP_INFO(node->get_logger(), "在RViz中显示规划轨迹...");
+        visual_tools.deleteAllMarkers();
+        visual_tools.publishTrajectoryLine(plan.trajectory_,
+                                           move_group->getCurrentState()->getJointModelGroup("manipulator"));
+        visual_tools.trigger();
+
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+
+        // 步骤5: 等待用户确认后执行
+        RCLCPP_INFO(node->get_logger(), "[步骤5/5] 等待确认执行");
+        RCLCPP_INFO(node->get_logger(), "═══════════════════════════════════════");
+        RCLCPP_INFO(node->get_logger(), "  轨迹已在RViz中显示");
+        RCLCPP_INFO(node->get_logger(), "  按RViz面板中的 'Next' 按钮开始执行");
+        RCLCPP_INFO(node->get_logger(), "═══════════════════════════════════════");
+
+        visual_tools.prompt("确认执行轨迹请按 Next");
+
         RCLCPP_INFO(node->get_logger(), "开始执行轨迹...");
         auto result = move_group->execute(plan);
 
         if (result == moveit::core::MoveItErrorCode::SUCCESS)
         {
             RCLCPP_INFO(node->get_logger(), "✓ CSV轨迹执行完成！");
+            visual_tools.publishText(Eigen::Isometry3d::Identity(), "轨迹执行成功",
+                                     rvt::GREEN, rvt::XLARGE);
+            visual_tools.trigger();
         }
         else
         {
             RCLCPP_ERROR(node->get_logger(), "✗ 轨迹执行失败");
+            visual_tools.publishText(Eigen::Isometry3d::Identity(), "轨迹执行失败",
+                                     rvt::RED, rvt::XLARGE);
+            visual_tools.trigger();
         }
     }
     else
     {
         RCLCPP_ERROR(node->get_logger(), "✗ 笛卡尔轨迹规划不完整 (%.1f%%)，无法执行", fraction * 100.0);
+        visual_tools.publishText(Eigen::Isometry3d::Identity(),
+                                 "轨迹规划失败: " + std::to_string(fraction * 100.0) + "%",
+                                 rvt::RED, rvt::XLARGE);
+        visual_tools.trigger();
     }
 
     RCLCPP_INFO(node->get_logger(), "CSV轨迹跟随任务完成！");

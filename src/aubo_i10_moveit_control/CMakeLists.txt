@@ -9,9 +9,11 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
+find_package(moveit_visual_tools REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
@@ -32,9 +34,11 @@ add_executable(trajectory_following src/trajectory_following.cpp)
 ament_target_dependencies(trajectory_following
   rclcpp
   moveit_ros_planning_interface
+  moveit_visual_tools
   moveit_core
   geometry_msgs
   nav_msgs
+  std_msgs
   tf2
   tf2_ros
   tf2_geometry_msgs
