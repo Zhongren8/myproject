@@ -10,10 +10,12 @@
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/planning_scene_interface/planning_scene_interface.h>
 #include <moveit_msgs/msg/collision_object.hpp>
+#include <moveit_msgs/srv/get_planning_scene.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 #include <thread>
 #include <chrono>
+#include <algorithm>
 
 class SceneSetupNode : public rclcpp::Node
 {
@@ -22,11 +24,20 @@ public:
     {
         RCLCPP_INFO(this->get_logger(), "场景设置节点启动...");
 
-        // 等待MoveGroup启动
-        std::this_thread::sleep_for(std::chrono::seconds(1));
+        // 等待 MoveGroup 服务启动
+        RCLCPP_INFO(this->get_logger(), "等待 MoveGroup 服务启动...");
+        if (!waitForMoveGroupService())
+        {
+            RCLCPP_ERROR(this->get_logger(), "✗ MoveGroup 服务超时，场景设置失败");
+            return;
+        }
+        RCLCPP_INFO(this->get_logger(), "✓ MoveGroup 服务已就绪");
 
         // 初始化规划场景接口
         planning_scene_interface_ = std::make_shared<moveit::planning_interface::PlanningSceneInterface>();
+
+        // 再等待2秒确保planning scene monitor完全启动
+        std::this_thread::sleep_for(std::chrono::seconds(2));
 
         // 添加障碍物
         addTableCollisionObject();
@@ -38,10 +49,31 @@ public:
 private:
     std::shared_ptr<moveit::planning_interface::PlanningSceneInterface> planning_scene_interface_;
 
+    bool waitForMoveGroupService()
+    {
+        // 创建客户端检查 /get_planning_scene 服务
+        auto client = this->create_client<moveit_msgs::srv::GetPlanningScene>("/get_planning_scene");
+
+        int timeout_seconds = 60;
+        for (int i = 0; i < timeout_seconds * 2; ++i)
+        {
+            if (client->wait_for_service(std::chrono::milliseconds(500)))
+            {
+                return true;
+            }
+            if (i % 8 == 0)
+            { // 每4秒打印一次
+                RCLCPP_INFO(this->get_logger(), "等待中... (%d/%d)", i / 2, timeout_seconds);
+            }
+        }
+        return false;
+    }
+
     void addTableCollisionObject()
     {
         moveit_msgs::msg::CollisionObject table;
         table.header.frame_id = "base_link";
+        table.header.stamp = this->now();
         table.id = "table";
 
         // 定义桌面尺寸和位置（机械臂位于桌子中心）
@@ -65,16 +97,17 @@ private:
 
         std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
         collision_objects.push_back(table);
-        planning_scene_interface_->addCollisionObjects(collision_objects);
+        planning_scene_interface_->applyCollisionObjects(collision_objects);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        RCLCPP_INFO(this->get_logger(), "✓ 已添加桌面碰撞物体 (1.0m x 2.0m x 0.05m, 机械臂位于中心)");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        RCLCPP_INFO(this->get_logger(), "✓ 已添加桌面 (1.0m×2.0m×0.05m, 机械臂位于中心)");
     }
 
     void addWallCollisionObject()
     {
         moveit_msgs::msg::CollisionObject wall;
         wall.header.frame_id = "base_link";
+        wall.header.stamp = this->now();
         wall.id = "back_wall";
 
         // 定义墙壁尺寸和位置
@@ -88,7 +121,7 @@ private:
         // 墙壁位置
         geometry_msgs::msg::Pose wall_pose;
         wall_pose.orientation.w = 1.0;
-        wall_pose.position.x = -1.5; // x轴负方向1.5m
+        wall_pose.position.x = -1.2; // x轴负方向1.2m
         wall_pose.position.y = 0.0;
         wall_pose.position.z = 1.0; // 墙中心高度1m
 
@@ -98,10 +131,10 @@ private:
 
         std::vector<moveit_msgs::msg::CollisionObject> collision_objects;
         collision_objects.push_back(wall);
-        planning_scene_interface_->addCollisionObjects(collision_objects);
+        planning_scene_interface_->applyCollisionObjects(collision_objects);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        RCLCPP_INFO(this->get_logger(), "✓ 已添加后方墙壁碰撞物体 (x=-1.5m, 2m x 2m x 0.05m)");
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        RCLCPP_INFO(this->get_logger(), "✓ 已添加后墙 (x=-1.2m, 2m×2m×0.05m)");
     }
 };
 

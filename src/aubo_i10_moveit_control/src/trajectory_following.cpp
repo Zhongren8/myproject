@@ -160,9 +160,11 @@ int main(int argc, char *argv[])
     // 初始化末端累积轨迹
     ee_trajectory_path.header.frame_id = "base_link";
 
-    // 启动后台spin线程
-    std::thread spin_thread([&]()
-                            { rclcpp::spin(node); });
+    // 创建executor用于非阻塞spin
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    std::thread spin_thread([&executor]()
+                            { executor.spin(); });
 
     // 启动轨迹发布线程
     std::thread trajectory_publish_thread(trajectorybPublishingThread);
@@ -235,8 +237,9 @@ int main(int argc, char *argv[])
 
     RCLCPP_INFO(node->get_logger(), "椭圆轨迹跟随完成！");
 
-    // 正确关闭
+    // 正确关闭所有线程
     keep_publishing = false;
+
     if (trajectory_publish_thread.joinable())
     {
         trajectory_publish_thread.join();
@@ -246,10 +249,13 @@ int main(int argc, char *argv[])
         current_pose_thread.join();
     }
 
-    rclcpp::shutdown();
+    executor.cancel();
     if (spin_thread.joinable())
     {
         spin_thread.join();
     }
+
+    rclcpp::shutdown();
+    RCLCPP_INFO(node->get_logger(), "✓ 节点已正常退出");
     return 0;
 }
