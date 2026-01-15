@@ -57,17 +57,39 @@ ament_target_dependencies(scene_setup_node
   tf2_geometry_msgs
 )
 
+# 编译轨迹跟随与分析节点（带数据记录功能）
+add_executable(trajectory_following_with_analysis src/trajectory_following_with_analysis.cpp)
+ament_target_dependencies(trajectory_following_with_analysis
+  rclcpp
+  moveit_ros_planning_interface
+  moveit_visual_tools
+  moveit_core
+  geometry_msgs
+  nav_msgs
+  std_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+)
+
 # 安装可执行文件
 install(TARGETS
   basic_control
   trajectory_following
   scene_setup_node
+  trajectory_following_with_analysis
   DESTINATION lib/${PROJECT_NAME}
 )
 
 # 安装launch文件
 install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}
+)
+
+# 安装Python脚本
+install(PROGRAMS
+  scripts/plot_trajectory_analysis.py
+  DESTINATION lib/${PROJECT_NAME}
 )
 
 if(BUILD_TESTING)
