@@ -86,11 +86,8 @@ install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}
 )
 
-# 安装Python脚本
-install(PROGRAMS
-  scripts/plot_trajectory_analysis.py
-  DESTINATION lib/${PROJECT_NAME}
-)
+# Python脚本已移至 /home/xuhongwei/AUBO_i10/trajectory/scripts
+# 不再从这里安装
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
