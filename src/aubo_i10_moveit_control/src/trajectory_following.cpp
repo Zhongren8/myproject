@@ -19,9 +19,84 @@
 #include <memory>
 #include <thread>
 #include <atomic>
+#include <cmath>
 
 using moveit::planning_interface::MoveGroupInterface;
 namespace rvt = rviz_visual_tools;
+
+/**
+ * @brief 重新计算轨迹时间戳和速度以控制执行速度
+ * @param trajectory 输入/输出的轨迹消息
+ * @param max_joint_speed 最大关节速度 (rad/s)
+ * @param node 用于日志输出（可选）
+ */
+void setManualTrajectoryTiming(
+    moveit_msgs::msg::RobotTrajectory &trajectory,
+    double max_joint_speed,
+    rclcpp::Node::SharedPtr node = nullptr)
+{
+    if (trajectory.joint_trajectory.points.empty())
+        return;
+
+    auto &points = trajectory.joint_trajectory.points;
+    size_t num_joints = trajectory.joint_trajectory.joint_names.size();
+
+    // 第一个点：时间为0，速度为0
+    points[0].time_from_start = rclcpp::Duration::from_seconds(0.0);
+    points[0].velocities.assign(num_joints, 0.0);
+    points[0].accelerations.assign(num_joints, 0.0);
+
+    double accumulated_time = 0.0;
+
+    // 为每个点计算时间戳和速度
+    for (size_t i = 1; i < points.size(); i++)
+    {
+        auto &prev_point = points[i - 1];
+        auto &curr_point = points[i];
+
+        // 计算每个关节移动距离，找出需要最长时间的关节
+        double max_time_needed = 0.0;
+        std::vector<double> joint_distances(num_joints);
+
+        for (size_t j = 0; j < num_joints; j++)
+        {
+            joint_distances[j] = curr_point.positions[j] - prev_point.positions[j];
+            double time_needed = std::abs(joint_distances[j]) / max_joint_speed;
+            max_time_needed = std::max(max_time_needed, time_needed);
+        }
+
+        // 确保最小时间间隔
+        max_time_needed = std::max(max_time_needed, 0.02); // 至少20ms
+
+        // 累加时间
+        accumulated_time += max_time_needed;
+        curr_point.time_from_start = rclcpp::Duration::from_seconds(accumulated_time);
+
+        // 计算每个关节的速度
+        curr_point.velocities.resize(num_joints);
+        curr_point.accelerations.resize(num_joints);
+
+        for (size_t j = 0; j < num_joints; j++)
+        {
+            curr_point.velocities[j] = joint_distances[j] / max_time_needed;
+            curr_point.accelerations[j] = 0.0; // 匀速运动
+        }
+    }
+
+    // 最后一个点速度设为0
+    if (points.size() > 1)
+    {
+        points.back().velocities.assign(num_joints, 0.0);
+        points.back().accelerations.assign(num_joints, 0.0);
+    }
+
+    // 打印总时间信息
+    if (node)
+    {
+        RCLCPP_INFO(node->get_logger(), "  轨迹点数: %zu, 总时间: %.1f秒 (%.1f分钟)",
+                    points.size(), accumulated_time, accumulated_time / 60.0);
+    }
+}
 
 /**
  * @brief 从CSV文件读取轨迹点 (格式: x,y,z,roll,pitch,yaw)
@@ -104,11 +179,7 @@ int main(int argc, char *argv[])
     // 创建 MoveGroupInterface (使用配置文件中的默认规划器: TRRT)
     auto move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
 
-    // 设置较慢的速度和加速度以保证平稳运动
-    move_group->setMaxVelocityScalingFactor(0.03);     // 降低到3%速度
-    move_group->setMaxAccelerationScalingFactor(0.03); // 降低到3%加速度
-
-    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成 (速度: 0.6%%)");
+    RCLCPP_INFO(node->get_logger(), "✓ MoveGroup 初始化完成");
 
     // 创建MoveItVisualTools用于在RViz中显示轨迹
     moveit_visual_tools::MoveItVisualTools visual_tools(
@@ -193,6 +264,14 @@ int main(int argc, char *argv[])
 
     // 笛卡尔路径规划成功
     RCLCPP_INFO(node->get_logger(), "✓ 笛卡尔路径规划成功 (完成度: %.1f%%)", fraction * 100.0);
+
+    // 使用手动时间戳计算，关节速度0.1 rad/s（非常慢）
+    // 最大关节速度约3.15 rad/s，0.1意味着约3%的速度
+    double joint_speed = 0.1; // rad/s - 关节速度
+    setManualTrajectoryTiming(approach_trajectory, joint_speed, node);
+    RCLCPP_INFO(node->get_logger(), "✓ 应用手动时间戳计算（关节速度: %.2f rad/s）", joint_speed);
+
+    // 将轨迹转换为Plan格式
     MoveGroupInterface::Plan start_plan;
     start_plan.trajectory_ = approach_trajectory;
 
@@ -222,6 +301,13 @@ int main(int argc, char *argv[])
 
     if (trajectory_fraction > 0.95) // 允许95%以上即可
     {
+        // 使用手动时间戳计算，关节速度0.1 rad/s（非常慢）
+        // 最大关节速度约3.15 rad/s，0.1意味着约3%的速度
+        double joint_speed = 0.1; // rad/s - 关节速度
+        setManualTrajectoryTiming(trajectory, joint_speed, node);
+        RCLCPP_INFO(node->get_logger(), "✓ 应用手动时间戳计算（关节速度: %.2f rad/s）", joint_speed);
+
+        // 将轨迹转换为Plan格式
         MoveGroupInterface::Plan plan;
         plan.trajectory_ = trajectory;
 

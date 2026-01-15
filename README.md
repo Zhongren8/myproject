@@ -6,14 +6,14 @@
 - 🤖 支持 AUBO 全系列机械臂（i5/i7/i10/i20等）
 - 🎯 MoveIt2 高级运动规划（TRRT 算法）
 - 🧱 自动场景管理（桌面、墙壁障碍物）
-- 🔌 一键启动，环境自动配置
+- � 精确速度控制（关节速度级别）
 - 📊 实时可视化（RViz）
 
 ---
 
 ## 🚀 快速开始
 
-### 完整启动流程（一条命令）
+### 完整启动流程
 
 ```bash
 # 启动完整控制环境（包含机械臂、MoveGroup、障碍物、RViz）
@@ -21,7 +21,7 @@ cd /home/xuhongwei/AUBO_i10 && source install/setup.bash
 ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 ```
 
-**这一条命令会自动启动：**
+**自动启动的节点：**
 1. ✅ ROS2 Control（连接机械臂 192.168.1.60）
 2. ✅ MoveGroup（TRRT 规划器）
 3. ✅ Scene Setup（桌面和墙壁障碍物）
@@ -33,22 +33,39 @@ ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 # 新终端：基础控制演示
 ros2 launch aubo_i10_moveit_control basic_control.launch.py
 
-# 或：CSV轨迹跟随演示（从文件读取645个轨迹点）
+# 或：CSV轨迹跟随演示
 ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 ```
 
-**CSV轨迹文件：** `trajectory/trajectory_radians.csv`
-- 格式：每行6个值（x,y,z,roll,pitch,yaw）
-- 单位：xyz为mm，rpy为弧度
-- 点数：645个轨迹点
-- 速度：3%（较慢，确保平稳）
+---
 
-**轨迹跟随功能：**
+## 📊 轨迹跟随功能
+
+### CSV文件格式
+**文件位置：** `trajectory/trajectory_radians.csv`
+
+**格式：** 每行6个值（x,y,z,roll,pitch,yaw）
+- **xyz坐标**：毫米（mm）
+- **rpy姿态**：弧度（rad）
+- **示例点数**：645个
+
+### 速度控制
+**方法：** 手动时间戳计算
+- 直接重新计算轨迹中每个点的时间戳和速度
+- 设置关节速度为 **0.1 rad/s**（约为最大速度的3%）
+- 确保匀速运动（加速度设为0）
+
+**调整速度：** 修改 [trajectory_following.cpp](src/aubo_i10_moveit_control/src/trajectory_following.cpp#L269) 中的 `joint_speed` 参数
+```cpp
+double joint_speed = 0.1;  // rad/s，可调整：0.05=更慢，0.2=更快
+```
+
+### 执行流程
 1. ✅ 自动加载CSV文件中的轨迹点
 2. ✅ 在RViz中显示轨迹路径（绿色线条）
-3. ✅ 规划到起点后，等待用户点击RViz面板中的"Next"按钮确认
-4. ✅ 笛卡尔路径规划完成后，在RViz中可视化轨迹
-5. ✅ 再次点击"Next"按钮后，机械臂开始执行轨迹
+3. ✅ 规划到起点后，等待点击RViz面板中的"Next"按钮
+4. ✅ 笛卡尔路径规划完成，在RViz中可视化
+5. ✅ 再次点击"Next"按钮后开始执行
 
 ⚠️ **启动前检查：**
 - ✅ 机械臂已上电并连接到 192.168.1.60
@@ -71,57 +88,17 @@ AUBO_i10/
 │       ├── src/
 │       │   ├── scene_setup_node.cpp       # 场景设置（障碍物）
 │       │   ├── basic_control.cpp          # 基础控制演示
-│       │   └── trajectory_following.cpp   # CSV轨迹跟随
+│       │   └── trajectory_following.cpp   # CSV轨迹跟随（含速度控制）
 │       ├── launch/
 │       │   └── aubo_moveit_control.launch.py  # 一键启动
 │       └── CMakeLists.txt
 │
 ├── trajectory/                        # 轨迹数据文件
-│   └── trajectory_radians.csv         # 645个轨迹点(x,y,z,r,p,y)
+│   └── trajectory_radians.csv         # 645个轨迹点
 ├── build/                             # 编译输出
 ├── install/                           # 安装目录
 └── log/                               # 日志
 ```
-
----
-
-## 🏗️ 架构设计
-
-### 环境配置（Launch 文件）
-
-`aubo_moveit_control.launch.py` 自动完成：
-- 启动 ROS2 Control（硬件接口）
-- 启动 MoveGroup（TRRT 规划器，规划时间 10 秒）
-- 启动 Scene Setup Node（添加障碍物）
-- 启动 RViz（可视化）
-
-### 场景设置（Scene Setup Node）
-
-**功能：**
-- 自动添加碰撞对象到规划场景
-- 通过ACM（Allowed Collision Matrix）禁用底盘与桌面的碰撞检测
-- 实时采集并发布机械臂末端轨迹（话题：`/ee_trajectory`）
-
-**碰撞对象：**
-- **桌面**：1.0m × 2.0m × 0.05m（机械臂位于桌子中心，x=0, y=0）
-- **后墙**：2m × 2m × 0.05m（位于 x=-1.2m，机械臂后方1.2米）
-- **碰撞检查**：base_link与桌面之间的碰撞检查已禁用（底座安装在桌面上）
-
-### 控制程序（直接使用 MoveIt2 API）
-
-```cpp
-// 创建 MoveGroup 接口（自动使用配置文件中的默认规划器：TRRT）
-auto move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
-
-// 设置速度（根据业务需求调整）
-move_group->setMaxVelocityScalingFactor(0.05);
-move_group->setMaxAccelerationScalingFactor(0.05);
-
-// 直接使用 MoveIt2 API
-move_group->move();
-```
-
-**规划器配置：** TRRT 已在 `ompl_planning.yaml` 中设置为默认规划器，无需在代码中重复设置。
 
 ---
 
@@ -137,11 +114,21 @@ move_group->move();
 
 ### 2. Trajectory Following（轨迹跟随）
 
-**演示内容：**
-- 以当前位置为中心的椭圆轨迹
-- 长轴：15cm，短轴：10cm
-- 50 个路径点
-- Z 轴向下姿态
+**核心功能：**
+- 从CSV文件加载轨迹点
+- 固定末端姿态（垂直向下）
+- **精确速度控制**（0.1 rad/s关节速度）
+- RViz可视化和交互确认
+
+**速度控制实现：**
+```cpp
+// 重新计算轨迹时间戳和速度
+void setManualTrajectoryTiming(trajectory, max_joint_speed, node);
+```
+- 完全重写轨迹点的时间戳
+- 设置每个点的速度字段（velocities）
+- 设置加速度为0（匀速运动）
+- 最后一个点速度设为0（停止）
 
 ---
 
@@ -171,33 +158,30 @@ move_group->setPoseTarget(target);
 move_group->move();
 ```
 
-### 笛卡尔路径规划
+### 笛卡尔路径规划（带速度控制）
 
 ```cpp
-std::vector<geometry_msgs::msg::Pose> waypoints;
-// 生成路径点...
-for (int i = 0; i < num_points; ++i) {
-    geometry_msgs::msg::Pose pose;
-    pose.position.x = center_x + radius * cos(angle);
-    pose.position.y = center_y + radius * sin(angle);
-    pose.position.z = center_z;
-    waypoints.push_back(pose);
-}
-
 // 计算笛卡尔路径
+std::vector<geometry_msgs::msg::Pose> waypoints;
+// ... 添加路径点 ...
+
 moveit_msgs::msg::RobotTrajectory trajectory;
 double fraction = move_group->computeCartesianPath(
-    waypoints, 0.005, 0.0, trajectory);
+    waypoints, 0.01, 0.0, trajectory);
+
+// 应用速度控制
+double joint_speed = 0.1;  // rad/s
+setManualTrajectoryTiming(trajectory, joint_speed, node);
 
 // 执行轨迹
 if (fraction > 0.95) {
-    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    MoveGroupInterface::Plan plan;
     plan.trajectory_ = trajectory;
     move_group->execute(plan);
 }
 ```
 
-**可用规划组**：`manipulator`  
+---  
 **预定义位置**：`home`, `up`
 
 详细API文档：[aubo_i10_moveit_control/README.md](src/aubo_i10_moveit_control/README.md)
