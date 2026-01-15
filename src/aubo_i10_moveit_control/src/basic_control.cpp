@@ -79,9 +79,9 @@ int main(int argc, char *argv[])
     geometry_msgs::msg::Pose current_pose = move_group->getCurrentPose().pose;
     std::vector<geometry_msgs::msg::Pose> waypoints1;
     geometry_msgs::msg::Pose target_pose = current_pose;
-    target_pose.position.x += 0.1;
+    target_pose.position.x += 0.2;
     waypoints1.push_back(target_pose);
-    target_pose.position.y += 0.1;
+    target_pose.position.y += 0.2;
     waypoints1.push_back(target_pose);
 
     moveit_msgs::msg::RobotTrajectory trajectory;

@@ -152,7 +152,7 @@ def generate_launch_description():
             "--controller-manager",
             "/controller_manager",
             "--controller-manager-timeout",
-            "30",  # 增加超时时间到30秒
+            "60",  # 增加超时时间到60秒
         ],
     )
 
@@ -165,7 +165,7 @@ def generate_launch_description():
             "-c",
             "/controller_manager",
             "--controller-manager-timeout",
-            "30",  # 增加超时时间到30秒
+            "60",  # 增加超时时间到60秒
         ],
     )
 
@@ -237,7 +237,7 @@ def generate_launch_description():
             "attached_collision_object_topic": "/move_group/planning_scene_monitor",
             "publish_planning_scene_topic": "/move_group/publish_planning_scene",
             "monitored_planning_scene_topic": "/move_group/monitored_planning_scene",
-            "wait_for_initial_state_timeout": 30.0,  # 增加到30秒，确保等待joint_states
+            "wait_for_initial_state_timeout": 60.0,  # 增加到60秒，确保等待joint_states
         },
     }
 
@@ -297,7 +297,7 @@ def generate_launch_description():
 
     # 延迟启动控制器spawners（给control_node足够的初始化时间）
     delayed_joint_state_broadcaster = TimerAction(
-        period=3.0,  # control_node启动后3秒再spawn broadcaster
+        period=12.0,  # control_node启动后12秒再spawn broadcaster（增加到12秒）
         actions=[joint_state_broadcaster_spawner],
     )
 
@@ -307,7 +307,7 @@ def generate_launch_description():
             target_action=joint_state_broadcaster_spawner,
             on_start=[
                 TimerAction(
-                    period=2.0,  # broadcaster启动后2秒
+                    period=5.0,  # broadcaster启动后5秒（增加到5秒）
                     actions=[joint_trajectory_controller_spawner],
                 )
             ],
@@ -316,7 +316,7 @@ def generate_launch_description():
 
     # 延迟启动MoveGroup（给控制器足够启动时间，确保joint_states已发布）
     delayed_move_group = TimerAction(
-        period=8.0,  # 增加到8秒：control_node(0s) -> broadcaster(3s) -> controller(5s) -> movegroup(8s)
+        period=30.0,  # 增加到30秒：control_node(0s) -> broadcaster(12s) -> controller(17s) -> movegroup(30s)
         actions=[move_group_node],
     )
 
@@ -326,7 +326,7 @@ def generate_launch_description():
             target_action=move_group_node,
             on_start=[
                 TimerAction(
-                    period=5.0,  # MoveGroup启动后5秒（增加等待时间，确保MoveGroup完全就绪）
+                    period=8.0,  # MoveGroup启动后8秒（增加等待时间，确保MoveGroup完全就绪）
                     actions=[scene_setup_node],
                 )
             ],
@@ -339,7 +339,7 @@ def generate_launch_description():
             target_action=move_group_node,
             on_start=[
                 TimerAction(
-                    period=3.0,  # MoveGroup启动后3秒（增加等待时间）
+                    period=5.0,  # MoveGroup启动后5秒（增加等待时间）
                     actions=[rviz_node],
                 )
             ],
@@ -352,13 +352,13 @@ def generate_launch_description():
         robot_state_pub_node,                   # 0s: 立即启动
         static_tf_node,                         # 0s: 立即启动
         # 控制器（延迟启动，等待control_node就绪）
-        delayed_joint_state_broadcaster,        # 3s: 等待control_node初始化
-        delayed_joint_trajectory_controller,    # 5s: 等待broadcaster就绪
+        delayed_joint_state_broadcaster,        # 12s: 等待control_node初始化（增加到12秒）
+        delayed_joint_trajectory_controller,    # 17s: 等待broadcaster就绪
         # MoveIt2相关（延迟启动，确保控制器已就绪）
-        delayed_move_group,                     # 8s: 确保joint_states已发布
+        delayed_move_group,                     # 30s: 确保joint_states已发布（增加到30秒）
         # 事件驱动启动（在MoveGroup启动后）
-        scene_setup_after_move_group,           # 13s: MoveGroup完全就绪后
-        rviz_after_move_group,                  # 11s: MoveGroup基本就绪后
+        scene_setup_after_move_group,           # 38s: MoveGroup完全就绪后
+        rviz_after_move_group,                  # 35s: MoveGroup基本就绪后
     ]
 
     return LaunchDescription(declared_arguments + nodes_to_start)
