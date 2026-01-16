@@ -86,6 +86,11 @@ install(DIRECTORY launch
   DESTINATION share/${PROJECT_NAME}
 )
 
+# 安装config文件
+install(DIRECTORY config
+  DESTINATION share/${PROJECT_NAME}
+)
+
 # Python脚本已移至 /home/xuhongwei/AUBO_i10/trajectory/scripts
 # 不再从这里安装
 

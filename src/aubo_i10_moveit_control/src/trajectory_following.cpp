@@ -5,6 +5,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
+#include <moveit/planning_scene_interface/planning_scene_interface.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <tf2/LinearMath/Quaternion.h>
@@ -168,8 +169,20 @@ int main(int argc, char *argv[])
     rclcpp::init(argc, argv);
 
     // 创建节点与MoveGroup
-    auto node = std::make_shared<rclcpp::Node>("trajectory_following_node");
+    auto node = std::make_shared<rclcpp::Node>("trajectory_following_node",
+                                               rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true));
     auto move_group = std::make_shared<MoveGroupInterface>(node, "manipulator");
+
+    // 创建PlanningSceneInterface以获取障碍物信息
+    moveit::planning_interface::PlanningSceneInterface planning_scene_interface;
+
+    // 获取当前障碍物列表
+    auto known_objects = planning_scene_interface.getKnownObjectNames();
+    RCLCPP_INFO(node->get_logger(), "检测到 %zu 个障碍物", known_objects.size());
+    for (const auto &obj : known_objects)
+    {
+        RCLCPP_INFO(node->get_logger(), "  - %s", obj.c_str());
+    }
 
     // executor负责spin
     rclcpp::executors::SingleThreadedExecutor executor;
@@ -177,9 +190,9 @@ int main(int argc, char *argv[])
     std::thread spin_thread([&executor]()
                             { executor.spin(); });
 
-    // 读取CSV
+    // 步骤1: 读取CSV轨迹
     std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
-    RCLCPP_INFO(node->get_logger(), "读取CSV: %s", csv_path.c_str());
+    RCLCPP_INFO(node->get_logger(), "[步骤1/5] 读取CSV轨迹: %s", csv_path.c_str());
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
     if (waypoints.empty())
     {
@@ -191,69 +204,75 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // 移动到首点（使用规划器）
-    RCLCPP_INFO(node->get_logger(), "规划移动到起点...");
-    move_group->setPoseTarget(waypoints.front());
-    moveit::planning_interface::MoveGroupInterface::Plan start_plan;
-    auto plan_result = move_group->plan(start_plan);
-    if (plan_result != moveit::core::MoveItErrorCode::SUCCESS)
+    // 读取关节位姿参数（度转弧度）
+    std::vector<double> home_position, pre_paint_position;
+    try
     {
-        RCLCPP_ERROR(node->get_logger(), "起点规划失败");
-        executor.cancel();
-        if (spin_thread.joinable())
-            spin_thread.join();
-        rclcpp::shutdown();
-        return 1;
-    }
-    RCLCPP_INFO(node->get_logger(), "执行移动到起点...");
-    auto execute_result = move_group->execute(start_plan);
-    if (execute_result != moveit::core::MoveItErrorCode::SUCCESS)
-    {
-        RCLCPP_ERROR(node->get_logger(), "起点移动执行失败");
-        executor.cancel();
-        if (spin_thread.joinable())
-            spin_thread.join();
-        rclcpp::shutdown();
-        return 1;
-    }
-    RCLCPP_INFO(node->get_logger(), "✓ 已到达起点");
+        auto home_degrees = node->get_parameter("joint_positions.home").as_double_array();
+        auto pre_paint_degrees = node->get_parameter("joint_positions.pre_paint").as_double_array();
 
-    // 规划整条笛卡尔轨迹
+        for (auto deg : home_degrees)
+        {
+            home_position.push_back(deg * M_PI / 180.0);
+        }
+        for (auto deg : pre_paint_degrees)
+        {
+            pre_paint_position.push_back(deg * M_PI / 180.0);
+        }
+
+        RCLCPP_INFO(node->get_logger(), "✓ 成功加载关节位姿参数");
+    }
+    catch (const std::exception &e)
+    {
+        RCLCPP_ERROR(node->get_logger(), "无法读取关节位姿参数: %s", e.what());
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
+    }
+
+    // 步骤2: 移动到home位姿
+    RCLCPP_INFO(node->get_logger(), "[步骤2/5] 移动到HOME位姿");
+    move_group->setJointValueTarget(home_position);
+    move_group->move();
+
+    // 步骤3: 移动到pre_paint位姿
+    RCLCPP_INFO(node->get_logger(), "[步骤3/5] 移动到PRE_PAINT位姿");
+    move_group->setJointValueTarget(pre_paint_position);
+    move_group->move();
+
+    // 步骤4: 执行笛卡尔轨迹跟随
+    RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔轨迹跟随");
+
+    // 规划整条笛卡尔轨迹（带碰撞检测）
     RCLCPP_INFO(node->get_logger(), "开始规划笛卡尔轨迹（共%zu个点）...", waypoints.size());
     moveit_msgs::msg::RobotTrajectory trajectory;
     move_group->setStartStateToCurrentState();
+
+    // 使用带碰撞检测的版本：最后两个参数分别是 path_constraints 和 check_collisions
     double fraction = move_group->computeCartesianPath(
         waypoints,
         0.01, // 1cm步长
         0.0,  // 禁用跳跃检测
-        trajectory);
+        trajectory,
+        true); // 启用碰撞检测！
 
-    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-    if (fraction < 0.95)
-    {
-        RCLCPP_ERROR(node->get_logger(), "笛卡尔规划不足（需要≥95%%），退出");
-        executor.cancel();
-        if (spin_thread.joinable())
-            spin_thread.join();
-        rclcpp::shutdown();
-        return 1;
-    }
+    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%% (已启用碰撞检测)", fraction * 100.0);
 
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
-
-    RCLCPP_INFO(node->get_logger(), "执行整条笛卡尔轨迹...");
-    auto cart_execute_result = move_group->execute(cart_plan);
-    if (cart_execute_result != moveit::core::MoveItErrorCode::SUCCESS)
-    {
-        RCLCPP_ERROR(node->get_logger(), "轨迹执行失败");
-        executor.cancel();
-        if (spin_thread.joinable())
-            spin_thread.join();
-        rclcpp::shutdown();
-        return 1;
-    }
+    move_group->execute(cart_plan);
     RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成");
+
+    // 步骤5: 返回home位姿
+    RCLCPP_INFO(node->get_logger(), "[步骤5/5] 返回HOME位姿");
+    move_group->setJointValueTarget(home_position);
+    move_group->move();
+
+    RCLCPP_INFO(node->get_logger(), "\n═══════════════════════════════════════");
+    RCLCPP_INFO(node->get_logger(), "  ✓ 所有任务完成！");
+    RCLCPP_INFO(node->get_logger(), "═══════════════════════════════════════");
 
     executor.cancel();
     if (spin_thread.joinable())

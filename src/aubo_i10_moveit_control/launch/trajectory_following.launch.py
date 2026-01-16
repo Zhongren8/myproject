@@ -48,6 +48,15 @@ def generate_launch_description():
         )
     }
 
+    # 关节位姿配置文件
+    joint_positions_config = PathJoinSubstitution(
+        [
+            FindPackageShare("aubo_i10_moveit_control"),
+            "config",
+            "aubo_i10.yaml",
+        ]
+    )
+
     # 启动轨迹跟随节点
     trajectory_following_node = Node(
         package="aubo_i10_moveit_control",
@@ -56,6 +65,7 @@ def generate_launch_description():
         output="screen",
         parameters=[
             robot_description_semantic,  # 只加载 semantic，description 从 topic 获取
+            joint_positions_config,       # 关节位姿配置
         ],
     )
 
