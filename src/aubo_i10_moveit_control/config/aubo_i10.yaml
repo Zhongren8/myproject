@@ -1,8 +1,9 @@
-# 预定义关节位姿配置（单位：度）
-# 用法: ros2 run/launch 时通过 --params-file 传入
-trajectory_following_node:
+# AUBO i10 机械臂通用配置文件
+# 使用通配符 /** 让所有节点都能读取这些参数
+
+/**:
   ros__parameters:
-    # 关节位姿定义（6个关节角度值）
+    # 预定义关节位姿（单位：度）
     joint_positions:
       pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
       home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
