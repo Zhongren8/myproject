@@ -62,12 +62,13 @@ double max_joint_speed = 0.1;  // 可调整此值改变速度
 ```
 
 ### 3. 轨迹跟踪精度分析节点 (trajectory_following_with_analysis)
-带数据记录功能的轨迹跟随节点，用于分析轨迹跟踪精度。
+带数据记录功能的笛卡尔轨迹跟随节点，用于分析轨迹跟踪精度。
 
-**功能：**
-- 记录期望轨迹和实际轨迹数据
-- 计算位置误差
-- 记录速度数据
+**核心特性：**
+- 从CSV读取笛卡尔轨迹（xyz + roll/pitch/yaw）
+- 高精度笛卡尔规划（2mm步长）
+- 实时记录末端实际位置和姿态（通过TF读取ee_link）
+- 支持原始轨迹和镜像轨迹切换
 - 导出CSV格式数据用于后续分析
 
 **使用方法：**
@@ -78,29 +79,90 @@ ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 # 终端2: 启动轨迹跟随分析节点
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 
-# 终端3: 等待轨迹执行完成后，绘制分析图
-ros2 run aubo_i10_moveit_control plot_trajectory_analysis.py /home/xuhongwei/AUBO_i10/trajectory/trajectory_data.csv
+# 终端3: 等待轨迹执行完成后，运行滑动窗口分析
+python3 /home/xuhongwei/AUBO_i10/trajectory/scripts/sliding_window_analysis.py
+```
+
+**轨迹文件支持：**
+- 原始轨迹: `/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv`
+- 镜像轨迹: `/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv`
+- 切换方法: 修改 `trajectory_following_with_analysis.cpp` 中的 `csv_path` 变量
+
+**CSV输入格式（毫米+弧度）：**
+```
+x,y,z,roll,pitch,yaw
+521.2,-166.5,272.6,3.14159,0.0,0.0
+...
 ```
 
 **输出数据格式：**
 
-CSV文件保存在 `/home/xuhongwei/AUBO_i10/trajectory/trajectory_data.csv`，包含以下列：
+CSV文件保存在 `/home/xuhongwei/AUBO_i10/trajectory/tracking_data_<timestamp>.csv`，包含以下列：
 - `timestamp`: 时间戳 (秒)
-- `desired_joint0-5`: 期望关节位置 (弧度)
-- `actual_joint0-5`: 实际关节位置 (弧度)
-- `error_joint0-5`: 位置误差 (弧度)
-- `desired_vel0-5`: 期望关节速度 (rad/s)
-- `actual_vel0-5`: 实际关节速度 (rad/s)
+- `x, y, z`: 实际末端位置 (米)
+- `roll, pitch, yaw`: 实际末端姿态 (弧度)
 
-**分析图表：**
+**关键参数：**
+- 笛卡尔步长: 0.002 (2mm)
+- 速度缩放: 0.3 (30%最大速度)
+- 加速度缩放: 0.3
+- 数据采集频率: 50Hz
+- 末端坐标系: `ee_link` (MoveIt规划末端)
 
-绘图脚本会生成以下4张图表：
-1. `position_errors.png`: 各关节位置跟踪误差（带统计信息：平均误差、最大误差、RMS误差）
-2. `velocities.png`: 期望速度vs实际速度对比
-3. `accelerations.png`: 加速度对比（数值微分计算）
-4. `error_statistics.png`: 误差统计柱状图（平均、最大、RMS、标准差）
+**重要说明：**
+- TF采集使用 `ee_link` 而非 `wrist3_Link`，确保与MoveIt规划末端一致
+- `ee_link` 和 `wrist3_Link` 坐标系yaw角相差90°
+- 建议使用滑动窗口分析脚本进行误差分析
 
-所有图表自动保存在轨迹文件所在目录，并在终端打印统计摘要。
+## 轨迹分析工具
+
+### 1. 滑动窗口误差分析 (sliding_window_analysis.py)
+自动对齐理想轨迹和实际轨迹，计算跟踪误差。
+
+**功能：**
+- 自动识别轨迹起点，裁剪pre_paint移动段
+- 滑动窗口匹配算法，自动对齐理想轨迹和实际轨迹
+- 计算位置误差（X/Y/Z）和姿态误差（Roll/Pitch/Yaw）
+- 生成5张分析图表
+- 导出匹配结果CSV
+
+**使用方法：**
+```bash
+# 使用脚本内置默认路径
+python3 /home/xuhongwei/AUBO_i10/trajectory/scripts/sliding_window_analysis.py
+
+# 或指定文件路径
+python3 /home/xuhongwei/AUBO_i10/trajectory/scripts/sliding_window_analysis.py \
+  /path/to/ideal.csv \
+  /path/to/actual.csv \
+  [window_size]
+```
+
+**输出图表：**
+1. `3d_trajectory_comparison.png`: 3D轨迹对比（理想vs实际）
+2. `sliding_window_errors.png`: 滑动窗口误差曲线
+3. `trajectory_comparison.png`: XYZ分量对比
+4. `matching_distribution.png`: 匹配点分布
+5. `orientation_errors.png`: 姿态误差（Roll/Pitch/Yaw）
+
+**窗口大小自适应：**
+- 默认: 理想轨迹点数的15%
+- 建议范围: 50-150个点
+- 可通过第3个参数手动指定
+
+### 2. 3D轨迹可视化 (visualize_trajectories_3d.py)
+并排显示原始轨迹和镜像轨迹的3D对比图。
+
+**功能：**
+- 左侧显示原始轨迹（蓝色）
+- 右侧显示镜像轨迹（橙红色）
+- 标记起点（绿色）和终点（红色）
+- 支持鼠标拖拽旋转3D视图
+
+**使用方法：**
+```bash
+python3 /home/xuhongwei/AUBO_i10/trajectory/scripts/visualize_trajectories_3d.py
+```
 
 **Python依赖：**
 ```bash
@@ -153,10 +215,13 @@ aubo_i10_moveit_control/
 ├── src/
 │   ├── basic_control.cpp                       # 基础控制节点
 │   ├── trajectory_following.cpp                # 轨迹跟随节点
-│   ├── trajectory_following_with_analysis.cpp  # 精度分析节点
+│   ├── trajectory_following_with_analysis.cpp  # 笛卡尔轨迹跟踪+数据采集
 │   └── scene_setup_node.cpp                    # 场景设置节点
-└── scripts/
-    └── plot_trajectory_analysis.py             # 轨迹分析绘图脚本
+├── config/
+│   └── aubo_i10.yaml                          # 通用参数配置
+└── ../../trajectory/scripts/                   # 轨迹分析脚本
+    ├── sliding_window_analysis.py              # 滑动窗口误差分析
+    └── visualize_trajectories_3d.py            # 3D轨迹可视化对比
 ```
 
 ## 依赖项
@@ -194,10 +259,31 @@ source install/setup.bash
 ### 3. 轨迹跟踪误差大
 **症状：** 实际轨迹与期望轨迹偏差明显
 
-**排查方法：** 使用轨迹分析节点记录数据并绘图分析
+**排查方法：** 使用轨迹分析节点记录数据并使用滑动窗口分析
 ```bash
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
-ros2 run aubo_i10_moveit_control plot_trajectory_analysis.py /home/xuhongwei/AUBO_i10/trajectory/trajectory_data.csv
+python3 /home/xuhongwei/AUBO_i10/trajectory/scripts/sliding_window_analysis.py
+```
+
+**常见原因：**
+- 笛卡尔步长太大（建议2mm）
+- 速度/加速度设置过高（建议30%）
+- 末端坐标系不一致（TF应读取ee_link而非wrist3_Link）
+
+### 4. Yaw角相差90度
+**症状：** 记录的yaw角与期望值相差约90度
+
+**原因：** `wrist3_Link` 和 `ee_link` 坐标系定义不同，yaw角相差90°
+
+**解决：** 确保TF读取使用 `ee_link`（MoveIt规划末端）
+```cpp
+// 正确方式
+auto transform = tf_buffer_->lookupTransform(
+    "base_link", "ee_link", tf2::TimePointZero);
+
+// 错误方式（会导致yaw偏差90°）
+auto transform = tf_buffer_->lookupTransform(
+    "base_link", "wrist3_Link", tf2::TimePointZero);
 ```
 
 ## 许可证

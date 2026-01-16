@@ -152,7 +152,7 @@ int main(int argc, char *argv[])
                             { executor.spin(); });
 
     // 步骤1: 读取CSV轨迹
-    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
+    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv";
     RCLCPP_INFO(node->get_logger(), "[步骤1/5] 读取CSV轨迹: %s", csv_path.c_str());
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
     if (waypoints.empty())

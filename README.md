@@ -35,6 +35,9 @@ ros2 launch aubo_i10_moveit_control basic_control.launch.py
 
 # 或：CSV轨迹跟随演示
 ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
+
+# 或：轨迹跟踪精度分析（记录实际轨迹数据）
+ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 ```
 
 ---
@@ -42,7 +45,9 @@ ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 ## 📊 轨迹跟随功能
 
 ### CSV文件格式
-**文件位置：** `trajectory/trajectory_radians.csv`
+**文件位置：**
+- 原始轨迹: `trajectory/trajectory_radians.csv`
+- 镜像轨迹: `trajectory/trajectory_radians_mirror.csv`
 
 **格式：** 每行6个值（x,y,z,roll,pitch,yaw）
 - **xyz坐标**：毫米（mm）
@@ -72,6 +77,31 @@ double joint_speed = 0.1;  // rad/s，可调整：0.05=更慢，0.2=更快
 - ✅ 机械臂处于安全位置
 - ✅ 已执行 `source install/setup.bash`
 
+### 轨迹分析工具
+
+**1. 滑动窗口误差分析**
+```bash
+# 采集轨迹数据
+ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
+
+# 分析误差（自动对齐+统计）
+python3 trajectory/scripts/sliding_window_analysis.py
+```
+
+**输出：**
+- 5张分析图表（3D对比、误差曲线、姿态误差等）
+- 匹配结果CSV文件
+- 终端统计摘要
+
+**2. 3D轨迹可视化**
+```bash
+python3 trajectory/scripts/visualize_trajectories_3d.py
+```
+
+**输出：**
+- 原始轨迹 vs 镜像轨迹 3D对比图
+- 支持鼠标拖拽旋转视角
+
 ---
 
 ## 📁 工作空间结构
@@ -94,7 +124,11 @@ AUBO_i10/
 │       └── CMakeLists.txt
 │
 ├── trajectory/                        # 轨迹数据文件
-│   └── trajectory_radians.csv         # 645个轨迹点
+│   ├── trajectory_radians.csv         # 645个原始轨迹点
+│   ├── trajectory_radians_mirror.csv  # 645个镜像轨迹点
+│   └── scripts/
+│       ├── sliding_window_analysis.py     # 滑动窗口误差分析
+│       └── visualize_trajectories_3d.py   # 3D轨迹可视化
 ├── build/                             # 编译输出
 ├── install/                           # 安装目录
 └── log/                               # 日志
@@ -366,4 +400,4 @@ colcon build
 
 ---
 
-**最后更新**: 2026年1月14日
+**最后更新**: 2026年1月16日
