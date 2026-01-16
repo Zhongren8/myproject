@@ -117,28 +117,6 @@ private:
     std::vector<DataPoint> data_points_;
 };
 
-// unwrap函数
-void unwrapAngles(std::vector<double> &angles)
-{
-    if (angles.size() < 2)
-        return;
-
-    for (size_t i = 1; i < angles.size(); i++)
-    {
-        double diff = angles[i] - angles[i - 1];
-        while (diff > M_PI)
-        {
-            angles[i] -= 2.0 * M_PI;
-            diff = angles[i] - angles[i - 1];
-        }
-        while (diff < -M_PI)
-        {
-            angles[i] += 2.0 * M_PI;
-            diff = angles[i] - angles[i - 1];
-        }
-    }
-}
-
 // CSV加载（复制自trajectory_following.cpp）
 std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
     const std::string &csv_path,
@@ -201,9 +179,7 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
         return poses;
     }
 
-    unwrapAngles(roll_values);
-    unwrapAngles(pitch_values);
-    unwrapAngles(yaw_values);
+    // 直接使用原始角度，不进行unwrap处理
 
     for (size_t i = 0; i < positions.size(); i++)
     {
@@ -309,7 +285,7 @@ int main(int argc, char *argv[])
 
     double fraction = move_group->computeCartesianPath(
         waypoints,
-        0.01,
+        0.002, // 2mm步长
         0.0,
         trajectory,
         true);
@@ -318,6 +294,10 @@ int main(int argc, char *argv[])
 
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
+
+    // 设置速度和加速度为30%
+    move_group->setMaxVelocityScalingFactor(0.3);
+    move_group->setMaxAccelerationScalingFactor(0.3);
 
     // 开始记录
     recorder.start();

@@ -20,28 +20,6 @@
 
 using moveit::planning_interface::MoveGroupInterface;
 
-// 简单unwrap，消除角度跳变
-void unwrapAngles(std::vector<double> &angles)
-{
-    if (angles.size() < 2)
-        return;
-
-    for (size_t i = 1; i < angles.size(); i++)
-    {
-        double diff = angles[i] - angles[i - 1];
-        while (diff > M_PI)
-        {
-            angles[i] -= 2.0 * M_PI;
-            diff = angles[i] - angles[i - 1];
-        }
-        while (diff < -M_PI)
-        {
-            angles[i] += 2.0 * M_PI;
-            diff = angles[i] - angles[i - 1];
-        }
-    }
-}
-
 /**
  * @brief 从CSV文件读取轨迹点 (格式: x,y,z,roll,pitch,yaw)
  * @param csv_path CSV文件路径
@@ -123,25 +101,8 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
         return poses;
     }
 
-    // 对RPY角度进行unwrap处理，消除周期性跳变
-    RCLCPP_INFO(node->get_logger(), "对RPY角度进行连续化处理（unwrap）...");
-    unwrapAngles(roll_values);
-    unwrapAngles(pitch_values);
-    unwrapAngles(yaw_values);
-
-    // 统计角度变化
-    double max_roll_change = 0.0, max_pitch_change = 0.0, max_yaw_change = 0.0;
-    for (size_t i = 1; i < roll_values.size(); i++)
-    {
-        max_roll_change = std::max(max_roll_change, std::abs(roll_values[i] - roll_values[i - 1]));
-        max_pitch_change = std::max(max_pitch_change, std::abs(pitch_values[i] - pitch_values[i - 1]));
-        max_yaw_change = std::max(max_yaw_change, std::abs(yaw_values[i] - yaw_values[i - 1]));
-    }
-
-    RCLCPP_INFO(node->get_logger(), "  最大角度变化 - Roll: %.2f°, Pitch: %.2f°, Yaw: %.2f°",
-                max_roll_change * 180.0 / M_PI,
-                max_pitch_change * 180.0 / M_PI,
-                max_yaw_change * 180.0 / M_PI);
+    // 直接使用原始角度，不进行unwrap处理
+    RCLCPP_INFO(node->get_logger(), "使用原始欧拉角转换为四元数...");
 
     // 构建位姿数组
     for (size_t i = 0; i < positions.size(); i++)
@@ -152,7 +113,7 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
         pose.position.y = positions[i][1];
         pose.position.z = positions[i][2];
 
-        // 将unwrap后的RPY转换为四元数
+        // 直接将RPY转换为四元数
         tf2::Quaternion q;
         q.setRPY(roll_values[i], pitch_values[i], yaw_values[i]);
         pose.orientation = tf2::toMsg(q);
@@ -160,7 +121,7 @@ std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
         poses.push_back(pose);
     }
 
-    RCLCPP_INFO(node->get_logger(), "✓ 成功从CSV加载 %zu 个轨迹点（包含完整位姿）", poses.size());
+    RCLCPP_INFO(node->get_logger(), "✓ 成功从 CSV 加载 %zu 个轨迹点", poses.size());
     return poses;
 }
 
@@ -253,8 +214,8 @@ int main(int argc, char *argv[])
     // 使用带碰撞检测的版本：最后两个参数分别是 path_constraints 和 check_collisions
     double fraction = move_group->computeCartesianPath(
         waypoints,
-        0.01, // 1cm步长
-        0.0,  // 禁用跳跃检测
+        0.002, // 2mm步长（高精度）
+        0.0,   // 禁用跳跃检测
         trajectory,
         true); // 启用碰撞检测！
 
@@ -262,6 +223,12 @@ int main(int argc, char *argv[])
 
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
+
+    // 设置速度和加速度为30%（提高精度）
+    move_group->setMaxVelocityScalingFactor(0.3);
+    move_group->setMaxAccelerationScalingFactor(0.3);
+    RCLCPP_INFO(node->get_logger(), "开始执行轨迹（速度: 30%%, 加速度: 30%%)...");
+
     move_group->execute(cart_plan);
     RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成");
 
