@@ -58,7 +58,7 @@ public:
         try
         {
             auto transform = tf_buffer_->lookupTransform(
-                "base_link", "wrist3_Link", tf2::TimePointZero);
+                "base_link", "ee_link", tf2::TimePointZero);
 
             DataPoint point;
             point.timestamp = (node_->now() - start_time_).seconds();
@@ -224,7 +224,7 @@ int main(int argc, char *argv[])
     DataRecorder recorder(node);
 
     // 步骤1: 读取CSV
-    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
+    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv";
     RCLCPP_INFO(node->get_logger(), "[步骤1/5] 读取CSV轨迹: %s", csv_path.c_str());
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
     if (waypoints.empty())

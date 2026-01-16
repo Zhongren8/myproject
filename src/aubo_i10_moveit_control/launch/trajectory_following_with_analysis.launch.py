@@ -18,8 +18,9 @@ AUBO i10 轨迹跟踪精度分析启动文件
   ros2 run aubo_i10_moveit_control plot_trajectory_analysis.py /home/xuhongwei/AUBO_i10/trajectory/trajectory_data.csv
 
 【说明】
-- 节点会自动记录期望轨迹和实际轨迹数据
-- 数据保存到 /home/xuhongwei/AUBO_i10/trajectory/trajectory_data.csv
+- 当前跟踪轨迹: trajectory_radians_mirror.csv (镜像轨迹)
+- 节点会自动记录实际轨迹数据（xyz + roll/pitch/yaw）
+- 数据保存到 /home/xuhongwei/AUBO_i10/trajectory/tracking_data_<timestamp>.csv
 - robot_description 从 /robot_description topic 自动获取（robot_state_publisher 发布）
 - robot_description_semantic 从文件加载（因为没有节点发布它）
 """
