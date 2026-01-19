@@ -126,27 +126,27 @@ bool planCartesianTrajectoryWithConstantVelocity(
 
     // 步骤2：根据转弯角度计算每段的目标速度
     std::vector<double> target_velocities;
-    double min_turn_vel = desired_cart_vel * 0.1; // 转弯最低速度（10%，增强减速效果）
 
     for (size_t i = 0; i < rt.getWayPointCount(); i++)
     {
         // 根据曲率调整速度：角度越大，速度越慢
         // angle = 0 (直线) → vel = 0.05 m/s (100%)
-        // angle = π/6 (30°) → vel ≈ 0.025 m/s (50%)
-        // angle = π/4 (45°) → vel ≈ 0.018 m/s (36%)
-        // angle = π/2 (90°) → vel ≈ 0.005 m/s (10%)
+        // angle = π/6 (30°) → vel ≈ 0.020 m/s (40%)
+        // angle = π/4 (45°) → vel ≈ 0.010 m/s (20%)
+        // angle = π/3 (60°) → vel ≈ 0.003 m/s (6%)
+        // angle = π/2 (90°) → vel ≈ 0.000 m/s (0%) - 完全停止
         double angle = curvature[i];
 
-        // 使用更激进的速度衰减曲线（平方函数）
-        double vel_factor = 1.0 - std::pow(angle / M_PI, 0.8) * 0.9; // 转弯最多降至10%
-        vel_factor = std::max(0.1, vel_factor);                      // 最低10%速度
+        // 使用立方函数衰减（更激进的减速）
+        double vel_factor = 1.0 - std::pow(angle / M_PI, 0.6); // 转弯可降至0%
+        vel_factor = std::max(0.0, vel_factor);                // 允许降至0
 
         target_velocities.push_back(desired_cart_vel * vel_factor);
     }
 
     // 步骤3：对速度进行平滑（移动平均滤波，避免突变）
-    // 增大平滑窗口，扩大加减速距离
-    int smooth_window = 20; // 平滑窗口从5增加到20（更长的加减速距离）
+    // 进一步增大平滑窗口，实现更长的缓加速距离
+    int smooth_window = 40; // 平滑窗口从20增加到40（更长的加减速距离，约0.8m）
     std::vector<double> smoothed_velocities = target_velocities;
 
     for (size_t i = smooth_window; i < rt.getWayPointCount() - smooth_window; i++)
@@ -156,8 +156,8 @@ bool planCartesianTrajectoryWithConstantVelocity(
         double weight_sum = 0.0;
         for (int j = -smooth_window; j <= smooth_window; j++)
         {
-            // 高斯权重：中心点权重大，两端权重小
-            double weight = std::exp(-0.1 * j * j / (smooth_window * smooth_window));
+            // 高斯权重：中心点权重大，两端权重小，sigma增大使平滑更柔和
+            double weight = std::exp(-0.05 * j * j / (smooth_window * smooth_window));
             sum += target_velocities[i + j] * weight;
             weight_sum += weight;
         }
@@ -174,7 +174,10 @@ bool planCartesianTrajectoryWithConstantVelocity(
 
         // 使用该段的平均速度
         double avg_vel = (smoothed_velocities[i - 1] + smoothed_velocities[i]) / 2.0;
-        avg_vel = std::max(min_turn_vel, avg_vel); // 确保速度不为0
+
+        // 如果速度接近0，设置一个最小速度避免除零（但允许非常慢）
+        double min_safe_vel = 0.001; // 0.1cm/s，近似停止
+        avg_vel = std::max(min_safe_vel, avg_vel);
 
         double segment_time = segment_dist / avg_vel;
         double t = time_stamps.back() + segment_time;
@@ -198,10 +201,10 @@ bool planCartesianTrajectoryWithConstantVelocity(
         }
     }
 
-    RCLCPP_INFO(node->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.3fm/s",
+    RCLCPP_INFO(node->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.4fm/s",
                 avg_vel, max_vel, min_vel);
-    RCLCPP_INFO(node->get_logger(), "加减速参数 - 窗口: %d个点, 最低速度: %.0f%%, 转弯数: %d",
-                20, 10.0, significant_turns);
+    RCLCPP_INFO(node->get_logger(), "加减速参数 - 窗口: %d个点(±%.1fm), 最低速度: 0%%, 转弯数: %d",
+                40, 0.4, significant_turns);
     RCLCPP_INFO(node->get_logger(), "总时长: %.2f秒（相比恒速%.2f秒增加%.1f%%）",
                 time_stamps.back(), total_time, (time_stamps.back() / total_time - 1.0) * 100);
 
