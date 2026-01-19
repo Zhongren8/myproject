@@ -7,3 +7,6 @@
     joint_positions:
       pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
       home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
+
+    # 预定义笛卡尔位姿（单位：毫米和rx,ry,rz,弧度）
+    # cartesian_positions:

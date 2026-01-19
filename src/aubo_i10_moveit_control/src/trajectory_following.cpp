@@ -6,6 +6,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/planning_scene_interface/planning_scene_interface.h>
+#include <moveit/robot_state/robot_state.h>
+#include <moveit/robot_trajectory/robot_trajectory.h>
+#include <moveit/trajectory_processing/time_optimal_trajectory_generation.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <tf2/LinearMath/Quaternion.h>
@@ -17,8 +20,220 @@
 #include <memory>
 #include <thread>
 #include <cmath>
+#include <Eigen/Geometry>
 
 using moveit::planning_interface::MoveGroupInterface;
+
+/**
+ * @brief 规划笛卡尔轨迹并应用恒定速度重映射
+ * @param move_group MoveGroup接口
+ * @param waypoints 笛卡尔路径点
+ * @param desired_cart_vel 期望的笛卡尔速度 (m/s)
+ * @param trajectory [输出] 规划好的轨迹消息
+ * @param node ROS节点
+ * @return true 如果规划成功，false 如果规划失败
+ */
+bool planCartesianTrajectoryWithConstantVelocity(
+    std::shared_ptr<MoveGroupInterface> move_group,
+    const std::vector<geometry_msgs::msg::Pose> &waypoints,
+    double desired_cart_vel,
+    moveit_msgs::msg::RobotTrajectory &trajectory,
+    rclcpp::Node::SharedPtr node)
+{
+    // 规划笛卡尔路径
+    RCLCPP_INFO(node->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
+                waypoints.size(), desired_cart_vel);
+
+    move_group->setStartStateToCurrentState();
+
+    double fraction = move_group->computeCartesianPath(
+        waypoints,
+        0.01, // 10mm步长
+        0.0,  // 禁用跳跃检测
+        trajectory,
+        true); // 启用碰撞检测
+
+    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
+
+    if (fraction < 0.9)
+    {
+        RCLCPP_ERROR(node->get_logger(), "规划失败，完成度不足90%%");
+        return false;
+    }
+
+    // 转换为RobotTrajectory格式
+    robot_trajectory::RobotTrajectory rt(move_group->getRobotModel(), "manipulator");
+    rt.setRobotTrajectoryMsg(*move_group->getCurrentState(), trajectory);
+
+    // ============ 恒定笛卡尔速度时间分配 ============
+    // 计算每个点的笛卡尔位置和累积距离
+    std::vector<double> cumulative_dist;
+    cumulative_dist.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+
+        // 计算笛卡尔距离（位置+姿态）
+        double pos_dist = (curr_pose.translation() - prev_pose.translation()).norm();
+
+        // 计算姿态差异（旋转角度）
+        Eigen::Matrix3d rot_diff = prev_pose.rotation().transpose() * curr_pose.rotation();
+        Eigen::AngleAxisd angle_axis(rot_diff);
+        double rot_dist = angle_axis.angle() * 0.05; // 旋转权重0.05m/rad
+
+        double segment_dist = pos_dist + rot_dist;
+        cumulative_dist.push_back(cumulative_dist.back() + segment_dist);
+    }
+
+    double total_dist = cumulative_dist.back();
+    double total_time = total_dist / desired_cart_vel;
+
+    RCLCPP_INFO(node->get_logger(), "笛卡尔总距离: %.3fm, 期望速度: %.3fm/s, 总时长: %.2f秒",
+                total_dist, desired_cart_vel, total_time);
+
+    // **策略：严格线性时间分配，确保恒定笛卡尔速度**
+    // 不使用任何加速/减速曲线，完全按距离比例分配时间
+    // t[i] = cumulative_dist[i] / desired_cart_vel
+
+    std::vector<double> time_stamps;
+    time_stamps.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        // 严格线性：时间 = 累积距离 / 期望速度
+        double t = cumulative_dist[i] / desired_cart_vel;
+        time_stamps.push_back(t);
+        rt.setWayPointDurationFromPrevious(i, t - time_stamps[i - 1]);
+    }
+
+    // 验证每段速度是否超过期望值的1.5倍（安全阈值）
+    double max_segment_vel = 0.0;
+    size_t max_vel_segment = 0;
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        double segment_dist = cumulative_dist[i] - cumulative_dist[i - 1];
+        double segment_time = time_stamps[i] - time_stamps[i - 1];
+        double segment_vel = (segment_time > 1e-6) ? (segment_dist / segment_time) : 0.0;
+
+        if (segment_vel > max_segment_vel)
+        {
+            max_segment_vel = segment_vel;
+            max_vel_segment = i;
+        }
+
+        // 如果某段速度超过期望值的1.5倍，调整该段时间
+        if (segment_vel > desired_cart_vel * 1.5)
+        {
+            double adjusted_time = segment_dist / desired_cart_vel;
+            double time_adjustment = adjusted_time - segment_time;
+
+            // 向后调整所有时间戳
+            for (size_t j = i; j < rt.getWayPointCount(); j++)
+            {
+                time_stamps[j] += time_adjustment;
+            }
+
+            // 重新设置该段时间
+            rt.setWayPointDurationFromPrevious(i, adjusted_time);
+
+            RCLCPP_WARN(node->get_logger(), "调整段%zu速度: %.3f→%.3f m/s",
+                        i, segment_vel, desired_cart_vel);
+            segment_vel = desired_cart_vel;
+        }
+    }
+
+    RCLCPP_INFO(node->get_logger(), "线性时间分配完成，最大段速度: %.3fm/s (段索引: %zu)",
+                max_segment_vel, max_vel_segment);
+
+    // 重新计算速度和加速度（使用改进的差分法，减少抖动）
+    const moveit::core::JointModelGroup *jmg = rt.getGroup();
+    size_t joint_count = jmg->getVariableCount();
+
+    // 记录最大/平均笛卡尔速度用于验证
+    double max_cart_vel = 0.0;
+    double avg_cart_vel = 0.0;
+    size_t vel_count = 0;
+
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        moveit::core::RobotStatePtr state = rt.getWayPointPtr(i);
+
+        if (i == 0 || i == rt.getWayPointCount() - 1)
+        {
+            // 起点和终点：速度和加速度为0
+            std::vector<double> zero_vel(joint_count, 0.0);
+            state->setVariableVelocities(jmg->getVariableNames(), zero_vel);
+            state->setVariableAccelerations(jmg->getVariableNames(), zero_vel);
+        }
+        else
+        {
+            // 中间点：使用中心差分法计算速度和加速度
+            moveit::core::RobotStatePtr prev_state = rt.getWayPointPtr(i - 1);
+            moveit::core::RobotStatePtr next_state = rt.getWayPointPtr(i + 1);
+
+            double dt_prev = rt.getWayPointDurationFromPrevious(i);
+            double dt_next = rt.getWayPointDurationFromPrevious(i + 1);
+            double dt_total = dt_prev + dt_next;
+
+            // 计算笛卡尔速度用于验证
+            const Eigen::Isometry3d &prev_pose = prev_state->getGlobalLinkTransform("wrist3_Link");
+            const Eigen::Isometry3d &next_pose = next_state->getGlobalLinkTransform("wrist3_Link");
+            double cart_dist = (next_pose.translation() - prev_pose.translation()).norm();
+            double cart_vel = cart_dist / dt_total;
+            max_cart_vel = std::max(max_cart_vel, cart_vel);
+            avg_cart_vel += cart_vel;
+            vel_count++;
+
+            std::vector<double> velocities(joint_count);
+            std::vector<double> accelerations(joint_count);
+
+            for (size_t j = 0; j < joint_count; j++)
+            {
+                const std::string &joint_name = jmg->getVariableNames()[j];
+
+                double pos_prev = prev_state->getVariablePosition(joint_name);
+                double pos_curr = state->getVariablePosition(joint_name);
+                double pos_next = next_state->getVariablePosition(joint_name);
+
+                // 中心差分法计算速度
+                velocities[j] = (pos_next - pos_prev) / dt_total;
+
+                // 平滑加速度计算：使用中心差分 + 严格限制
+                double vel_prev = (pos_curr - pos_prev) / dt_prev;
+                double vel_next = (pos_next - pos_curr) / dt_next;
+
+                // 中心差分计算原始加速度
+                double dt_avg = (dt_prev + dt_next) / 2.0;
+                double raw_accel = (vel_next - vel_prev) / dt_avg;
+
+                // 限制加速度在±0.1 rad/s²（降低加速度，运动更平缓）
+                const double max_accel = 0.1;
+                accelerations[j] = std::max(-max_accel, std::min(max_accel, raw_accel));
+            }
+
+            state->setVariableVelocities(jmg->getVariableNames(), velocities);
+            state->setVariableAccelerations(jmg->getVariableNames(), accelerations);
+        }
+    }
+
+    avg_cart_vel = (vel_count > 0) ? (avg_cart_vel / vel_count) : 0.0;
+
+    avg_cart_vel = (vel_count > 0) ? (avg_cart_vel / vel_count) : 0.0;
+
+    RCLCPP_INFO(node->get_logger(), "✓ 严格匀速轨迹规划完成，时长: %.2f秒", rt.getDuration());
+    RCLCPP_INFO(node->get_logger(), "  笛卡尔速度 - 平均: %.3fm/s, 最大: %.3fm/s (期望: %.3fm/s)",
+                avg_cart_vel, max_cart_vel, desired_cart_vel);
+    RCLCPP_INFO(node->get_logger(), "  加速度限制: ±%.1f rad/s²", 0.1);
+    // ============ 恒定速度分配结束 ============
+
+    // 转换回消息格式
+    rt.getRobotTrajectoryMsg(trajectory);
+
+    return true;
+}
 
 /**
  * @brief 从CSV文件读取轨迹点 (格式: x,y,z,roll,pitch,yaw)
@@ -195,47 +410,91 @@ int main(int argc, char *argv[])
 
     // 步骤2: 移动到home位姿
     RCLCPP_INFO(node->get_logger(), "[步骤2/5] 移动到HOME位姿");
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
     move_group->setJointValueTarget(home_position);
     move_group->move();
 
     // 步骤3: 移动到pre_paint位姿
     RCLCPP_INFO(node->get_logger(), "[步骤3/5] 移动到PRE_PAINT位姿");
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
     move_group->setJointValueTarget(pre_paint_position);
     move_group->move();
 
     // 步骤4: 执行笛卡尔轨迹跟随
     RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔轨迹跟随");
 
-    // 规划整条笛卡尔轨迹（带碰撞检测）
-    RCLCPP_INFO(node->get_logger(), "开始规划笛卡尔轨迹（共%zu个点）...", waypoints.size());
+    // 在轨迹末尾添加退出点（最后一点的z轴+10cm）
+    geometry_msgs::msg::Pose exit_pose = waypoints.back();
+    exit_pose.position.z += 0.1; // z轴抬高10cm
+    waypoints.push_back(exit_pose);
+    RCLCPP_INFO(node->get_logger(), "✓ 在轨迹末尾添加退出点（z+10cm，共%zu个点）", waypoints.size());
+
+    // 规划笛卡尔轨迹（期望速度: 0.05 m/s）
+    double desired_cart_vel = 0.05;
     moveit_msgs::msg::RobotTrajectory trajectory;
-    move_group->setStartStateToCurrentState();
 
-    // 使用带碰撞检测的版本：最后两个参数分别是 path_constraints 和 check_collisions
-    double fraction = move_group->computeCartesianPath(
+    bool success = planCartesianTrajectoryWithConstantVelocity(
+        move_group,
         waypoints,
-        0.002, // 2mm步长（高精度）
-        0.0,   // 禁用跳跃检测
+        desired_cart_vel,
         trajectory,
-        true); // 启用碰撞检测！
+        node);
 
-    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%% (已启用碰撞检测)", fraction * 100.0);
+    if (!success)
+    {
+        RCLCPP_ERROR(node->get_logger(), "笛卡尔轨迹规划失败");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
+    }
 
+    // 执行轨迹
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
 
-    // 设置速度和加速度为30%（提高精度）
-    move_group->setMaxVelocityScalingFactor(0.3);
-    move_group->setMaxAccelerationScalingFactor(0.3);
-    RCLCPP_INFO(node->get_logger(), "开始执行轨迹（速度: 30%%, 加速度: 30%%)...");
+    RCLCPP_INFO(node->get_logger(), "开始执行轨迹...");
+    auto result = move_group->execute(cart_plan);
 
-    move_group->execute(cart_plan);
-    RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成");
+    if (result != moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_ERROR(node->get_logger(), "轨迹执行失败");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
+    }
 
-    // 步骤5: 返回home位姿
+    RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成（已到达退出点）");
+
+    // 等待机械臂稳定
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    // 步骤5: 返回HOME位姿
     RCLCPP_INFO(node->get_logger(), "[步骤5/5] 返回HOME位姿");
+
+    // 更新当前状态
+    move_group->setStartStateToCurrentState();
     move_group->setJointValueTarget(home_position);
-    move_group->move();
+
+    // 设置较慢的速度避免急停
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
+
+    auto move_result = move_group->move();
+
+    if (move_result != moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_WARN(node->get_logger(), "返回HOME位姿失败，错误码: %d", move_result.val);
+    }
+    else
+    {
+        RCLCPP_INFO(node->get_logger(), "✓ 已返回HOME位姿");
+    }
 
     RCLCPP_INFO(node->get_logger(), "\n═══════════════════════════════════════");
     RCLCPP_INFO(node->get_logger(), "  ✓ 所有任务完成！");
