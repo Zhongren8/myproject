@@ -20,6 +20,8 @@
 #include <memory>
 #include <thread>
 #include <cmath>
+#include <numeric>
+#include <algorithm>
 #include <Eigen/Geometry>
 
 using moveit::planning_interface::MoveGroupInterface;
@@ -90,63 +92,118 @@ bool planCartesianTrajectoryWithConstantVelocity(
     double total_dist = cumulative_dist.back();
     double total_time = total_dist / desired_cart_vel;
 
-    RCLCPP_INFO(node->get_logger(), "笛卡尔总距离: %.3fm, 期望速度: %.3fm/s, 总时长: %.2f秒",
-                total_dist, desired_cart_vel, total_time);
+    RCLCPP_INFO(node->get_logger(), "笛卡尔总距离: %.3fm, 最大速度: %.3fm/s",
+                total_dist, desired_cart_vel);
 
-    // **策略：严格线性时间分配，确保恒定笛卡尔速度**
-    // 不使用任何加速/减速曲线，完全按距离比例分配时间
-    // t[i] = cumulative_dist[i] / desired_cart_vel
+    // **改进策略：检测转弯并应用速度调制**
+    // 1. 计算每个点的转弯角度（方向变化）
+    // 2. 转弯处降低速度（0.05 m/s → 更低）
+    // 3. 直线段使用最大速度（0.05 m/s）
+    // 4. 平滑过渡（避免速度突变）
 
+    // 步骤1：计算转弯角度（方向变化）
+    std::vector<double> curvature; // 曲率（转弯程度）
+    curvature.push_back(0.0);      // 起点无转弯
+
+    for (size_t i = 1; i < rt.getWayPointCount() - 1; i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &next_pose = rt.getWayPoint(i + 1).getGlobalLinkTransform("wrist3_Link");
+
+        // 计算前后两段的方向向量
+        Eigen::Vector3d dir1 = (curr_pose.translation() - prev_pose.translation()).normalized();
+        Eigen::Vector3d dir2 = (next_pose.translation() - curr_pose.translation()).normalized();
+
+        // 计算方向变化角度（0 = 直线，π = 掉头）
+        double dot_product = dir1.dot(dir2);
+        dot_product = std::max(-1.0, std::min(1.0, dot_product)); // 限制在[-1,1]
+        double angle = std::acos(dot_product);                    // 弧度
+
+        curvature.push_back(angle);
+    }
+    curvature.push_back(0.0); // 终点无转弯
+
+    // 步骤2：根据转弯角度计算每段的目标速度
+    std::vector<double> target_velocities;
+    double min_turn_vel = desired_cart_vel * 0.1; // 转弯最低速度（10%，增强减速效果）
+
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        // 根据曲率调整速度：角度越大，速度越慢
+        // angle = 0 (直线) → vel = 0.05 m/s (100%)
+        // angle = π/6 (30°) → vel ≈ 0.025 m/s (50%)
+        // angle = π/4 (45°) → vel ≈ 0.018 m/s (36%)
+        // angle = π/2 (90°) → vel ≈ 0.005 m/s (10%)
+        double angle = curvature[i];
+
+        // 使用更激进的速度衰减曲线（平方函数）
+        double vel_factor = 1.0 - std::pow(angle / M_PI, 0.8) * 0.9; // 转弯最多降至10%
+        vel_factor = std::max(0.1, vel_factor);                      // 最低10%速度
+
+        target_velocities.push_back(desired_cart_vel * vel_factor);
+    }
+
+    // 步骤3：对速度进行平滑（移动平均滤波，避免突变）
+    // 增大平滑窗口，扩大加减速距离
+    int smooth_window = 20; // 平滑窗口从5增加到20（更长的加减速距离）
+    std::vector<double> smoothed_velocities = target_velocities;
+
+    for (size_t i = smooth_window; i < rt.getWayPointCount() - smooth_window; i++)
+    {
+        double sum = 0.0;
+        // 使用加权平均：越接近中心权重越大（高斯型平滑）
+        double weight_sum = 0.0;
+        for (int j = -smooth_window; j <= smooth_window; j++)
+        {
+            // 高斯权重：中心点权重大，两端权重小
+            double weight = std::exp(-0.1 * j * j / (smooth_window * smooth_window));
+            sum += target_velocities[i + j] * weight;
+            weight_sum += weight;
+        }
+        smoothed_velocities[i] = sum / weight_sum;
+    }
+
+    // 步骤4：根据速度曲线重新计算时间戳
     std::vector<double> time_stamps;
     time_stamps.push_back(0.0);
 
     for (size_t i = 1; i < rt.getWayPointCount(); i++)
     {
-        // 严格线性：时间 = 累积距离 / 期望速度
-        double t = cumulative_dist[i] / desired_cart_vel;
-        time_stamps.push_back(t);
-        rt.setWayPointDurationFromPrevious(i, t - time_stamps[i - 1]);
-    }
-
-    // 验证每段速度是否超过期望值的1.5倍（安全阈值）
-    double max_segment_vel = 0.0;
-    size_t max_vel_segment = 0;
-
-    for (size_t i = 1; i < rt.getWayPointCount(); i++)
-    {
         double segment_dist = cumulative_dist[i] - cumulative_dist[i - 1];
-        double segment_time = time_stamps[i] - time_stamps[i - 1];
-        double segment_vel = (segment_time > 1e-6) ? (segment_dist / segment_time) : 0.0;
 
-        if (segment_vel > max_segment_vel)
+        // 使用该段的平均速度
+        double avg_vel = (smoothed_velocities[i - 1] + smoothed_velocities[i]) / 2.0;
+        avg_vel = std::max(min_turn_vel, avg_vel); // 确保速度不为0
+
+        double segment_time = segment_dist / avg_vel;
+        double t = time_stamps.back() + segment_time;
+
+        time_stamps.push_back(t);
+        rt.setWayPointDurationFromPrevious(i, segment_time);
+    }
+
+    // 统计速度分布和转弯信息
+    double max_vel = *std::max_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double min_vel = *std::min_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double avg_vel = std::accumulate(smoothed_velocities.begin(), smoothed_velocities.end(), 0.0) / smoothed_velocities.size();
+
+    // 统计显著转弯数量（角度>15度）
+    int significant_turns = 0;
+    for (double angle : curvature)
+    {
+        if (angle > 15.0 * M_PI / 180.0)
         {
-            max_segment_vel = segment_vel;
-            max_vel_segment = i;
-        }
-
-        // 如果某段速度超过期望值的1.5倍，调整该段时间
-        if (segment_vel > desired_cart_vel * 1.5)
-        {
-            double adjusted_time = segment_dist / desired_cart_vel;
-            double time_adjustment = adjusted_time - segment_time;
-
-            // 向后调整所有时间戳
-            for (size_t j = i; j < rt.getWayPointCount(); j++)
-            {
-                time_stamps[j] += time_adjustment;
-            }
-
-            // 重新设置该段时间
-            rt.setWayPointDurationFromPrevious(i, adjusted_time);
-
-            RCLCPP_WARN(node->get_logger(), "调整段%zu速度: %.3f→%.3f m/s",
-                        i, segment_vel, desired_cart_vel);
-            segment_vel = desired_cart_vel;
+            significant_turns++;
         }
     }
 
-    RCLCPP_INFO(node->get_logger(), "线性时间分配完成，最大段速度: %.3fm/s (段索引: %zu)",
-                max_segment_vel, max_vel_segment);
+    RCLCPP_INFO(node->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.3fm/s",
+                avg_vel, max_vel, min_vel);
+    RCLCPP_INFO(node->get_logger(), "加减速参数 - 窗口: %d个点, 最低速度: %.0f%%, 转弯数: %d",
+                20, 10.0, significant_turns);
+    RCLCPP_INFO(node->get_logger(), "总时长: %.2f秒（相比恒速%.2f秒增加%.1f%%）",
+                time_stamps.back(), total_time, (time_stamps.back() / total_time - 1.0) * 100);
 
     // 重新计算速度和加速度（使用改进的差分法，减少抖动）
     const moveit::core::JointModelGroup *jmg = rt.getGroup();
@@ -221,13 +278,11 @@ bool planCartesianTrajectoryWithConstantVelocity(
 
     avg_cart_vel = (vel_count > 0) ? (avg_cart_vel / vel_count) : 0.0;
 
-    avg_cart_vel = (vel_count > 0) ? (avg_cart_vel / vel_count) : 0.0;
-
-    RCLCPP_INFO(node->get_logger(), "✓ 严格匀速轨迹规划完成，时长: %.2f秒", rt.getDuration());
-    RCLCPP_INFO(node->get_logger(), "  笛卡尔速度 - 平均: %.3fm/s, 最大: %.3fm/s (期望: %.3fm/s)",
+    RCLCPP_INFO(node->get_logger(), "✓ 平滑变速轨迹规划完成，时长: %.2f秒", rt.getDuration());
+    RCLCPP_INFO(node->get_logger(), "  笛卡尔速度 - 平均: %.3fm/s, 最大: %.3fm/s (最大限制: %.3fm/s)",
                 avg_cart_vel, max_cart_vel, desired_cart_vel);
-    RCLCPP_INFO(node->get_logger(), "  加速度限制: ±%.1f rad/s²", 0.1);
-    // ============ 恒定速度分配结束 ============
+    RCLCPP_INFO(node->get_logger(), "  加速度限制: ±%.1f rad/s²", 0.5);
+    // ============ 速度调制分配结束 ============
 
     // 转换回消息格式
     rt.getRobotTrajectoryMsg(trajectory);

@@ -6,6 +6,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <moveit/move_group_interface/move_group_interface.h>
 #include <moveit/planning_scene_interface/planning_scene_interface.h>
+#include <moveit/robot_state/robot_state.h>
+#include <moveit/robot_trajectory/robot_trajectory.h>
+#include <moveit/trajectory_processing/time_optimal_trajectory_generation.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <tf2/LinearMath/Quaternion.h>
@@ -224,7 +227,7 @@ int main(int argc, char *argv[])
     DataRecorder recorder(node);
 
     // 步骤1: 读取CSV
-    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv";
+    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
     RCLCPP_INFO(node->get_logger(), "[步骤1/5] 读取CSV轨迹: %s", csv_path.c_str());
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
     if (waypoints.empty())
@@ -292,12 +295,34 @@ int main(int argc, char *argv[])
 
     RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
 
+    // 重要：对笛卡尔轨迹重新进行时间参数化，应用速度/加速度限制
+    RCLCPP_INFO(node->get_logger(), "开始重新时间参数化（速度30%）...");
+
+    // 创建RobotTrajectory对象
+    robot_trajectory::RobotTrajectory rt(move_group->getRobotModel(), "manipulator");
+    rt.setRobotTrajectoryMsg(*move_group->getCurrentState(), trajectory);
+
+    // 使用时间最优轨迹生成器，应用速度和加速度缩放
+    trajectory_processing::TimeOptimalTrajectoryGeneration totg;
+    bool success = totg.computeTimeStamps(
+        rt,
+        0.3, // 速度缩放因子 (30%)
+        0.3  // 加速度缩放因子 (30%)
+    );
+
+    if (!success)
+    {
+        RCLCPP_WARN(node->get_logger(), "时间参数化失败，使用原始轨迹");
+    }
+    else
+    {
+        RCLCPP_INFO(node->get_logger(), "✓ 时间参数化完成");
+        // 将重新参数化的轨迹转回消息格式
+        rt.getRobotTrajectoryMsg(trajectory);
+    }
+
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
-
-    // 设置速度和加速度为30%
-    move_group->setMaxVelocityScalingFactor(0.3);
-    move_group->setMaxAccelerationScalingFactor(0.3);
 
     // 开始记录
     recorder.start();
