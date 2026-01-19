@@ -23,6 +23,9 @@
 #include <memory>
 #include <thread>
 #include <cmath>
+#include <numeric>
+#include <algorithm>
+#include <Eigen/Geometry>
 
 using moveit::planning_interface::MoveGroupInterface;
 
@@ -119,6 +122,220 @@ private:
     rclcpp::Time start_time_;
     std::vector<DataPoint> data_points_;
 };
+
+/**
+ * @brief 规划笛卡尔轨迹并应用转弯减速的速度调制
+ * @param move_group MoveGroup接口
+ * @param waypoints 笛卡尔路径点
+ * @param desired_cart_vel 期望的最大笛卡尔速度 (m/s)
+ * @param trajectory [输出] 规划好的轨迹消息
+ * @param node ROS节点
+ * @return true 如果规划成功，false 如果规划失败
+ */
+bool planCartesianTrajectoryWithVelocityModulation(
+    std::shared_ptr<MoveGroupInterface> move_group,
+    const std::vector<geometry_msgs::msg::Pose> &waypoints,
+    double desired_cart_vel,
+    moveit_msgs::msg::RobotTrajectory &trajectory,
+    rclcpp::Node::SharedPtr node)
+{
+    // 规划笛卡尔路径
+    RCLCPP_INFO(node->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，最大速度%.3fm/s）...",
+                waypoints.size(), desired_cart_vel);
+
+    move_group->setStartStateToCurrentState();
+
+    double fraction = move_group->computeCartesianPath(
+        waypoints,
+        0.01, // 10mm步长
+        0.0,  // 禁用跳跃检测
+        trajectory,
+        true); // 启用碰撞检测
+
+    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
+
+    if (fraction < 0.9)
+    {
+        RCLCPP_ERROR(node->get_logger(), "规划失败，完成度不足90%%");
+        return false;
+    }
+
+    // 转换为RobotTrajectory格式
+    robot_trajectory::RobotTrajectory rt(move_group->getRobotModel(), "manipulator");
+    rt.setRobotTrajectoryMsg(*move_group->getCurrentState(), trajectory);
+
+    // 计算每个点的笛卡尔位置和累积距离
+    std::vector<double> cumulative_dist;
+    cumulative_dist.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+
+        double pos_dist = (curr_pose.translation() - prev_pose.translation()).norm();
+        Eigen::Matrix3d rot_diff = prev_pose.rotation().transpose() * curr_pose.rotation();
+        Eigen::AngleAxisd angle_axis(rot_diff);
+        double rot_dist = angle_axis.angle() * 0.05;
+
+        double segment_dist = pos_dist + rot_dist;
+        cumulative_dist.push_back(cumulative_dist.back() + segment_dist);
+    }
+
+    double total_dist = cumulative_dist.back();
+    double total_time = total_dist / desired_cart_vel;
+
+    RCLCPP_INFO(node->get_logger(), "笛卡尔总距离: %.3fm, 最大速度: %.3fm/s",
+                total_dist, desired_cart_vel);
+
+    // 步骤1：计算转弯角度（方向变化）
+    std::vector<double> curvature;
+    curvature.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount() - 1; i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &next_pose = rt.getWayPoint(i + 1).getGlobalLinkTransform("wrist3_Link");
+
+        Eigen::Vector3d dir1 = (curr_pose.translation() - prev_pose.translation()).normalized();
+        Eigen::Vector3d dir2 = (next_pose.translation() - curr_pose.translation()).normalized();
+
+        double dot_product = dir1.dot(dir2);
+        dot_product = std::max(-1.0, std::min(1.0, dot_product));
+        double angle = std::acos(dot_product);
+
+        curvature.push_back(angle);
+    }
+    curvature.push_back(0.0);
+
+    // 步骤2：根据转弯角度计算目标速度
+    std::vector<double> target_velocities;
+
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        double angle = curvature[i];
+        double vel_factor = 1.0 - std::pow(angle / M_PI, 0.6);
+        vel_factor = std::max(0.0, vel_factor);
+
+        target_velocities.push_back(desired_cart_vel * vel_factor);
+    }
+
+    // 步骤3：高斯平滑
+    int smooth_window = 40;
+    std::vector<double> smoothed_velocities = target_velocities;
+
+    for (size_t i = smooth_window; i < rt.getWayPointCount() - smooth_window; i++)
+    {
+        double sum = 0.0;
+        double weight_sum = 0.0;
+        for (int j = -smooth_window; j <= smooth_window; j++)
+        {
+            double weight = std::exp(-0.05 * j * j / (smooth_window * smooth_window));
+            sum += target_velocities[i + j] * weight;
+            weight_sum += weight;
+        }
+        smoothed_velocities[i] = sum / weight_sum;
+    }
+
+    // 步骤4：根据速度曲线重新计算时间戳
+    std::vector<double> time_stamps;
+    time_stamps.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        double segment_dist = cumulative_dist[i] - cumulative_dist[i - 1];
+        double avg_vel = (smoothed_velocities[i - 1] + smoothed_velocities[i]) / 2.0;
+        double min_safe_vel = 0.001;
+        avg_vel = std::max(min_safe_vel, avg_vel);
+
+        double segment_time = segment_dist / avg_vel;
+        double t = time_stamps.back() + segment_time;
+
+        time_stamps.push_back(t);
+        rt.setWayPointDurationFromPrevious(i, segment_time);
+    }
+
+    // 统计信息
+    double max_vel = *std::max_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double min_vel = *std::min_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double avg_vel = std::accumulate(smoothed_velocities.begin(), smoothed_velocities.end(), 0.0) / smoothed_velocities.size();
+
+    int significant_turns = 0;
+    for (double angle : curvature)
+    {
+        if (angle > 15.0 * M_PI / 180.0)
+        {
+            significant_turns++;
+        }
+    }
+
+    RCLCPP_INFO(node->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.4fm/s",
+                avg_vel, max_vel, min_vel);
+    RCLCPP_INFO(node->get_logger(), "加减速参数 - 窗口: %d个点(±%.1fm), 最低速度: 0%%, 转弯数: %d",
+                40, 0.4, significant_turns);
+    RCLCPP_INFO(node->get_logger(), "总时长: %.2f秒（相比恒速%.2f秒增加%.1f%%）",
+                time_stamps.back(), total_time, (time_stamps.back() / total_time - 1.0) * 100);
+
+    // 重新计算速度和加速度
+    const moveit::core::JointModelGroup *jmg = rt.getGroup();
+    size_t joint_count = jmg->getVariableCount();
+
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        moveit::core::RobotStatePtr state = rt.getWayPointPtr(i);
+
+        if (i == 0 || i == rt.getWayPointCount() - 1)
+        {
+            std::vector<double> zero_vel(joint_count, 0.0);
+            state->setVariableVelocities(jmg->getVariableNames(), zero_vel);
+            state->setVariableAccelerations(jmg->getVariableNames(), zero_vel);
+        }
+        else
+        {
+            moveit::core::RobotStatePtr prev_state = rt.getWayPointPtr(i - 1);
+            moveit::core::RobotStatePtr next_state = rt.getWayPointPtr(i + 1);
+
+            double dt_prev = rt.getWayPointDurationFromPrevious(i);
+            double dt_next = rt.getWayPointDurationFromPrevious(i + 1);
+            double dt_total = dt_prev + dt_next;
+
+            std::vector<double> velocities(joint_count);
+            std::vector<double> accelerations(joint_count);
+
+            for (size_t j = 0; j < joint_count; j++)
+            {
+                const std::string &joint_name = jmg->getVariableNames()[j];
+
+                double pos_prev = prev_state->getVariablePosition(joint_name);
+                double pos_curr = state->getVariablePosition(joint_name);
+                double pos_next = next_state->getVariablePosition(joint_name);
+
+                velocities[j] = (pos_next - pos_prev) / dt_total;
+
+                double vel_prev = (pos_curr - pos_prev) / dt_prev;
+                double vel_next = (pos_next - pos_curr) / dt_next;
+
+                double dt_avg = (dt_prev + dt_next) / 2.0;
+                double raw_accel = (vel_next - vel_prev) / dt_avg;
+
+                const double max_accel = 0.5;
+                accelerations[j] = std::max(-max_accel, std::min(max_accel, raw_accel));
+            }
+
+            state->setVariableVelocities(jmg->getVariableNames(), velocities);
+            state->setVariableAccelerations(jmg->getVariableNames(), accelerations);
+        }
+    }
+
+    RCLCPP_INFO(node->get_logger(), "✓ 平滑变速轨迹规划完成，时长: %.2f秒", rt.getDuration());
+    RCLCPP_INFO(node->get_logger(), "  加速度限制: ±%.1f rad/s²", 0.5);
+
+    // 转换回消息格式
+    rt.getRobotTrajectoryMsg(trajectory);
+
+    return true;
+}
 
 // CSV加载（复制自trajectory_following.cpp）
 std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(
@@ -227,7 +444,7 @@ int main(int argc, char *argv[])
     DataRecorder recorder(node);
 
     // 步骤1: 读取CSV
-    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv";
+    std::string csv_path = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv";
     RCLCPP_INFO(node->get_logger(), "[步骤1/5] 读取CSV轨迹: %s", csv_path.c_str());
     std::vector<geometry_msgs::msg::Pose> waypoints = loadTrajectoryFromCSV(csv_path, node);
     if (waypoints.empty())
@@ -268,66 +485,58 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    // 步骤2: 移动到home
+    // 步骤2: 移动到home位姿
     RCLCPP_INFO(node->get_logger(), "[步骤2/5] 移动到HOME位姿");
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
     move_group->setJointValueTarget(home_position);
     move_group->move();
 
-    // 步骤3: 移动到pre_paint
+    // 步骤3: 移动到pre_paint位姿
     RCLCPP_INFO(node->get_logger(), "[步骤3/5] 移动到PRE_PAINT位姿");
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
     move_group->setJointValueTarget(pre_paint_position);
     move_group->move();
 
-    // 步骤4: 执行轨迹跟随 + 数据记录
-    RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔轨迹跟随（带数据记录）");
+    // 步骤4: 执行笛卡尔轨迹跟随（带数据记录）
+    RCLCPP_INFO(node->get_logger(), "[步骤4/5] 执行笛卡尔轨迹跟随");
 
-    // 规划轨迹
-    RCLCPP_INFO(node->get_logger(), "开始规划笛卡尔轨迹（共%zu个点）...", waypoints.size());
+    // 在轨迹末尾添加退出点（最后一点的z轴+10cm）
+    geometry_msgs::msg::Pose exit_pose = waypoints.back();
+    exit_pose.position.z += 0.1; // z轴抬高10cm
+    waypoints.push_back(exit_pose);
+    RCLCPP_INFO(node->get_logger(), "✓ 在轨迹末尾添加退出点（z+10cm，共%zu个点）", waypoints.size());
+
+    // 规划笛卡尔轨迹（期望速度: 0.05 m/s）
+    double desired_cart_vel = 0.05;
     moveit_msgs::msg::RobotTrajectory trajectory;
-    move_group->setStartStateToCurrentState();
 
-    double fraction = move_group->computeCartesianPath(
+    bool success = planCartesianTrajectoryWithVelocityModulation(
+        move_group,
         waypoints,
-        0.002, // 2mm步长
-        0.0,
+        desired_cart_vel,
         trajectory,
-        true);
-
-    RCLCPP_INFO(node->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-
-    // 重要：对笛卡尔轨迹重新进行时间参数化，应用速度/加速度限制
-    RCLCPP_INFO(node->get_logger(), "开始重新时间参数化（速度30%）...");
-
-    // 创建RobotTrajectory对象
-    robot_trajectory::RobotTrajectory rt(move_group->getRobotModel(), "manipulator");
-    rt.setRobotTrajectoryMsg(*move_group->getCurrentState(), trajectory);
-
-    // 使用时间最优轨迹生成器，应用速度和加速度缩放
-    trajectory_processing::TimeOptimalTrajectoryGeneration totg;
-    bool success = totg.computeTimeStamps(
-        rt,
-        0.3, // 速度缩放因子 (30%)
-        0.3  // 加速度缩放因子 (30%)
-    );
+        node);
 
     if (!success)
     {
-        RCLCPP_WARN(node->get_logger(), "时间参数化失败，使用原始轨迹");
-    }
-    else
-    {
-        RCLCPP_INFO(node->get_logger(), "✓ 时间参数化完成");
-        // 将重新参数化的轨迹转回消息格式
-        rt.getRobotTrajectoryMsg(trajectory);
+        RCLCPP_ERROR(node->get_logger(), "笛卡尔轨迹规划失败");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
     }
 
+    // 执行轨迹（带数据记录）
     MoveGroupInterface::Plan cart_plan;
     cart_plan.trajectory_ = trajectory;
 
     // 开始记录
     recorder.start();
 
-    // 启动记录线程
+    // 启动记录线程（50Hz采样）
     std::atomic<bool> keep_recording(true);
     std::thread record_thread([&]()
                               {
@@ -337,10 +546,10 @@ int main(int argc, char *argv[])
         } });
 
     // 执行轨迹
+    RCLCPP_INFO(node->get_logger(), "开始执行轨迹...");
     auto start_time = node->now();
-    move_group->execute(cart_plan);
+    auto result = move_group->execute(cart_plan);
     auto end_time = node->now();
-    double duration = (end_time - start_time).seconds();
 
     // 停止记录
     keep_recording = false;
@@ -348,17 +557,49 @@ int main(int argc, char *argv[])
         record_thread.join();
     recorder.stop();
 
-    RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成 (耗时: %.2f秒)", duration);
+    if (result != moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_ERROR(node->get_logger(), "轨迹执行失败");
+        executor.cancel();
+        if (spin_thread.joinable())
+            spin_thread.join();
+        rclcpp::shutdown();
+        return 1;
+    }
 
-    // 保存数据
-    std::string output_file = "/home/xuhongwei/AUBO_i10/trajectory/tracking_data_" +
+    double duration = (end_time - start_time).seconds();
+    RCLCPP_INFO(node->get_logger(), "✓ 轨迹执行完成（已到达退出点，耗时: %.2f秒）", duration);
+
+    // 保存实际执行轨迹数据
+    std::string output_file = "/home/xuhongwei/AUBO_i10/trajectory/trajectory_actual_" +
                               std::to_string(std::time(nullptr)) + ".csv";
     recorder.saveToCSV(output_file);
+    RCLCPP_INFO(node->get_logger(), "✓ 实际轨迹已保存: %s", output_file.c_str());
 
-    // 步骤5: 返回home
+    // 等待机械臂稳定
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    // 步骤5: 返回HOME位姿
     RCLCPP_INFO(node->get_logger(), "[步骤5/5] 返回HOME位姿");
+
+    // 更新当前状态
+    move_group->setStartStateToCurrentState();
     move_group->setJointValueTarget(home_position);
-    move_group->move();
+
+    // 设置较慢的速度避免急停
+    move_group->setMaxVelocityScalingFactor(0.1);
+    move_group->setMaxAccelerationScalingFactor(0.1);
+
+    auto move_result = move_group->move();
+
+    if (move_result != moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_WARN(node->get_logger(), "返回HOME位姿失败，错误码: %d", move_result.val);
+    }
+    else
+    {
+        RCLCPP_INFO(node->get_logger(), "✓ 已返回HOME位姿");
+    }
 
     RCLCPP_INFO(node->get_logger(), "\n═══════════════════════════════════════");
     RCLCPP_INFO(node->get_logger(), "  ✓ 所有任务完成！");
