@@ -3,30 +3,38 @@
 <package format="3">
   <name>chery_paint_ros2</name>
   <version>1.0.0</version>
-  <description>AUBO i10 喷漆系统 - 基于行为树的MoveIt2控制</description>
-  <maintainer email="xuhongwei@example.com">xuhongwei</maintainer>
+  <description>AUBO i10 C++ 行为树喷漆控制包 - 基于 BehaviorTree.CPP 和 MoveIt2</description>
+  <maintainer email="user@todo.todo">xuhongwei</maintainer>
   <license>Apache-2.0</license>
 
-  <buildtool_depend>ament_python</buildtool_depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <exec_depend>rclpy</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
-  <exec_depend>std_srvs</exec_depend>
-  <exec_depend>geometry_msgs</exec_depend>
-  <exec_depend>moveit_msgs</exec_depend>
-  <exec_depend>py_trees</exec_depend>
-  <exec_depend>py_trees_ros</exec_depend>
-  <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>tf2_geometry_msgs</exec_depend>
-  <exec_depend>chery_paint_msg</exec_depend>
-  <exec_depend>pymoveit2</exec_depend>
+  <!-- ROS2 核心 -->
+  <depend>rclcpp</depend>
+  <depend>rclcpp_action</depend>
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
 
-  <test_depend>ament_copyright</test_depend>
-  <test_depend>ament_flake8</test_depend>
-  <test_depend>ament_pep257</test_depend>
-  <test_depend>python3-pytest</test_depend>
+  <!-- MoveIt2 -->
+  <depend>moveit_ros_planning_interface</depend>
+  <depend>moveit_core</depend>
+  <depend>moveit_visual_tools</depend>
+
+  <!-- TF2 -->
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+
+  <!-- 行为树 -->
+  <depend>behaviortree_cpp</depend>
+
+  <!-- 消息接口 -->
+  <depend>chery_paint_msg</depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
 
   <export>
-    <build_type>ament_python</build_type>
+    <build_type>ament_cmake</build_type>
   </export>
 </package>

@@ -1,20 +1,54 @@
 # Chery Paint - AUBO i10 喷漆系统
 
-> 基于 py_trees 行为树架构的 AUBO i10 MoveIt2 喷漆控制系统
+> 基于 C++ 行为树架构的 AUBO i10 MoveIt2 喷漆控制系统
 
 ---
 
 ## 📦 系统概述
 
-本系统采用 Python 行为树架构实现 AUBO i10 机械臂的喷漆控制，支持动态任务管理、MoveIt2 运动规划和轨迹跟随。
+本系统采用 **C++ 行为树架构** 实现 AUBO i10 机械臂的喷漆控制，直接调用 MoveIt2 原生接口，提供高性能、高精度的轨迹控制。
 
 ### 📦 包组成
 
 | 包名 | 类型 | 功能 |
 |------|------|------|
-| **chery_paint_ros2** | ament_python | 核心功能：行为定义、任务组合、控制节点 |
+| **chery_paint_ros2** | ament_cmake | **C++ 行为树实现（核心）** |
 | **chery_paint_msg** | ament_cmake | 消息和服务定义 |
 | **chery_paint_bring_up** | ament_cmake | 启动文件和系统配置 |
+
+---
+
+## ⭐ 核心特性
+
+- 🚀 **高性能**: 直接调用 MoveIt2 原生接口
+- 🎯 **精确控制**: 完整的速度调制和轨迹平滑
+- 🛡️ **工业级**: BehaviorTree.CPP 框架
+- 🔄 **动态任务管理**: 支持单次/循环执行
+- 📡 **服务接口**: SendCommand 服务控制
+
+### 快速启动
+
+```bash
+# 编译
+colcon build --packages-select chery_paint_msg chery_paint_ros2
+source install/setup.bash
+
+# 启动（方式一：一键启动）
+ros2 launch chery_paint_bring_up paint_system.launch.py
+
+# 启动（方式二：分步启动）
+# 终端1: MoveIt2
+ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
+# 终端2: 行为树节点
+ros2 launch chery_paint_bring_up paint_system.launch.py
+
+# 发送命令
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
+```
+
+详细文档请查看 [chery_paint_ros2/README.md](chery_paint_ros2/README.md)
+
+---
 
 ### 🏗️ 架构设计
 
