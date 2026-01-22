@@ -1,0 +1,10 @@
+# AUBO i10 机器人系统配置文件
+# 用于system.launch.py - 机器人控制系统启动
+
+/**:
+  ros__parameters:
+    # ========== 系统级参数 ==========
+    system:
+      
+      # 机器人IP地址
+      robot_ip: "192.168.1.60"

@@ -1,0 +1,20 @@
+# AUBO i10 喷漆任务配置文件
+# 用于task_node.launch.py - 行为树任务节点
+
+/**:
+  ros__parameters:
+    # ========== MoveIt2 配置 ==========
+    moveit:
+      group_name: "aubo_i10"
+      base_link_name: "base_link"
+      end_effector_name: "wrist3_Link"
+      joint_names: ["shoulder_joint", "upperArm_joint", "foreArm_joint", "wrist1_joint", "wrist2_joint", "wrist3_joint"]
+      planner_id: "RRTConnectkConfigDefault"
+      max_velocity: 1.0
+      max_acceleration: 1.0
+
+    # ========== 预定义关节位姿 ==========
+    # 单位：度（系统自动转换为弧度）
+    joint_positions:
+      pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
+      home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]

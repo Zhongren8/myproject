@@ -3,6 +3,16 @@
 
 /**:
   ros__parameters:
+    # ========== MoveIt2 配置 ==========
+    moveit:
+      group_name: "aubo_i10"
+      base_link_name: "base_link"
+      end_effector_name: "wrist3_Link"
+      joint_names: ["shoulder_joint", "upperArm_joint", "foreArm_joint", "wrist1_joint", "wrist2_joint", "wrist3_joint"]
+      planner_id: "RRTConnectkConfigDefault"
+      max_velocity: 1.0
+      max_acceleration: 1.0
+
     # ========== 预定义关节位姿 ==========
     # 单位：度（系统自动转换为弧度）
     joint_positions:

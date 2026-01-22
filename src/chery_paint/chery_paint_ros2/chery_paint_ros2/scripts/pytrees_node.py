@@ -33,7 +33,6 @@ from chery_paint_ros2.tasks import (
     create_paint_task,
     create_reset_task,
     create_test_task,
-    create_safe_paint_task,
 )
 
 
@@ -88,6 +87,19 @@ class PaintTaskManager(Node):
 
     def _declare_parameters(self):
         """声明ROS参数"""
+        # MoveIt2 配置
+        self.declare_parameter("moveit.group_name", "aubo_i10")
+        self.declare_parameter("moveit.base_link_name", "base_link")
+        self.declare_parameter("moveit.end_effector_name", "wrist3_Link")
+        self.declare_parameter(
+            "moveit.joint_names",
+            ["shoulder_joint", "upperArm_joint", "foreArm_joint",
+             "wrist1_joint", "wrist2_joint", "wrist3_joint"],
+        )
+        self.declare_parameter("moveit.planner_id", "RRTConnectkConfigDefault")
+        self.declare_parameter("moveit.max_velocity", 1.0)
+        self.declare_parameter("moveit.max_acceleration", 1.0)
+
         # 轨迹配置
         self.declare_parameter(
             "trajectory.csv_file",
@@ -102,6 +114,46 @@ class PaintTaskManager(Node):
 
     def _load_config(self):
         """加载配置参数"""
+        # MoveIt2 配置
+        self.moveit_config = {
+            "group_name": (
+                self.get_parameter("moveit.group_name")
+                .get_parameter_value()
+                .string_value
+            ),
+            "base_link_name": (
+                self.get_parameter("moveit.base_link_name")
+                .get_parameter_value()
+                .string_value
+            ),
+            "end_effector_name": (
+                self.get_parameter("moveit.end_effector_name")
+                .get_parameter_value()
+                .string_value
+            ),
+            "joint_names": (
+                self.get_parameter("moveit.joint_names")
+                .get_parameter_value()
+                .string_array_value
+            ),
+            "planner_id": (
+                self.get_parameter("moveit.planner_id")
+                .get_parameter_value()
+                .string_value
+            ),
+            "max_velocity": (
+                self.get_parameter("moveit.max_velocity")
+                .get_parameter_value()
+                .double_value
+            ),
+            "max_acceleration": (
+                self.get_parameter("moveit.max_acceleration")
+                .get_parameter_value()
+                .double_value
+            ),
+        }
+
+        # 轨迹配置
         self.csv_file = (
             self.get_parameter("trajectory.csv_file")
             .get_parameter_value()
@@ -127,6 +179,12 @@ class PaintTaskManager(Node):
         self.tick_rate = 20  # Hz
 
         self.get_logger().info(f"配置参数:")
+        self.get_logger().info(f"  MoveIt2组名: {self.moveit_config['group_name']}")
+        self.get_logger().info(f"  基座坐标系: {self.moveit_config['base_link_name']}")
+        self.get_logger().info(f"  末端执行器: {self.moveit_config['end_effector_name']}")
+        self.get_logger().info(f"  规划器ID: {self.moveit_config['planner_id']}")
+        self.get_logger().info(f"  最大速度: {self.moveit_config['max_velocity']}")
+        self.get_logger().info(f"  最大加速度: {self.moveit_config['max_acceleration']}")
         self.get_logger().info(f"  轨迹文件: {self.csv_file}")
         self.get_logger().info(f"  镜像轨迹文件: {self.csv_file_mirror}")
         self.get_logger().info(f"  笛卡尔速度: {self.cartesian_speed} m/s")
@@ -310,6 +368,7 @@ class PaintTaskManager(Node):
             self.loop = False
             return create_paint_task(
                 csv_file=self.csv_file,
+                moveit_config=self.moveit_config,
                 cartesian_speed=self.cartesian_speed,
                 use_mirror=self.use_mirror,
             )
@@ -320,15 +379,7 @@ class PaintTaskManager(Node):
             self.loop_count = 0
             return create_paint_task(
                 csv_file=self.csv_file,
-                cartesian_speed=self.cartesian_speed,
-                use_mirror=self.use_mirror,
-            )
-
-        elif cmd == "paint_safe":
-            self.get_logger().info("创建安全喷漆任务（带安全位姿）...")
-            self.loop = False
-            return create_safe_paint_task(
-                csv_file=self.csv_file,
+                moveit_config=self.moveit_config,
                 cartesian_speed=self.cartesian_speed,
                 use_mirror=self.use_mirror,
             )
@@ -336,12 +387,12 @@ class PaintTaskManager(Node):
         elif cmd == "reset":
             self.get_logger().info("创建复位任务...")
             self.loop = False
-            return create_reset_task()
+            return create_reset_task(moveit_config=self.moveit_config)
 
         elif cmd == "test":
             self.get_logger().info("创建测试任务...")
             self.loop = False
-            return create_test_task()
+            return create_test_task(moveit_config=self.moveit_config)
 
         else:
             self.get_logger().error(f"不支持的命令: '{cmd}'")
@@ -428,7 +479,7 @@ def main():
         return
 
     paint_manager.get_logger().info(
-        "喷漆节点就绪 - 可用命令: paint, paint_loop, paint_safe, reset, test, stop"
+        "喷漆节点就绪 - 可用命令: paint, paint_loop, reset, test, stop"
     )
 
     # 主循环参数

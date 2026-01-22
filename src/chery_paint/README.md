@@ -65,6 +65,13 @@ sudo apt install -y \
 
 # Python依赖
 pip3 install py_trees
+
+# 安装 pymoveit2（Python MoveIt2 接口）
+cd /home/xuhongwei/AUBO_i10/src/chery_paint
+git clone https://github.com/AndrejOrsula/pymoveit2.git
+cd /home/xuhongwei/AUBO_i10
+colcon build --packages-select pymoveit2
+source install/setup.bash
 ```
 
 ### 2. 编译系统
@@ -488,7 +495,21 @@ chery_paint/
 
 ## 🐛 故障排查
 
-### 问题1: 节点无法启动
+### 问题1: 编译时 franka 包报错
+
+**错误**: `franka_gripper` 或 `franka_hardware` 编译失败
+
+**原因**: 这些包来自 pymoveit2 的示例代码，不是必需的
+
+**解决**:
+```bash
+# 只编译需要的包，跳过 franka
+cd /home/xuhongwei/AUBO_i10
+colcon build --packages-select pymoveit2 chery_paint_msg chery_paint_ros2 chery_paint_bring_up
+source install/setup.bash
+```
+
+### 问题2: 节点无法启动
 
 **错误**: `ModuleNotFoundError: No module named 'chery_paint_msg'`
 
