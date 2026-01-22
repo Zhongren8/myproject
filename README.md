@@ -7,8 +7,7 @@
 - 🎯 MoveIt2 高级运动规划（TRRT 算法）
 - 🧱 自动场景管理（桌面、墙壁障碍物）
 - � 精确速度控制（关节速度级别）
-- 📊 实时可视化（RViz）
-
+- 📊 实时可视化（RViz）- 📈 轨迹跟踪分析（位置与姿态误差分析）
 ---
 
 ## 🚀 快速开始
@@ -31,7 +30,7 @@ ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 
 ```bash
 # 新终端：基础控制演示
-ros2 launch aubo_i10_moveit_control basic_control.launch.py
+ros2 run aubo_i10_moveit_control basic_control
 
 # 或：CSV轨迹跟随演示
 ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
@@ -52,7 +51,20 @@ ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 **格式：** 每行6个值（x,y,z,roll,pitch,yaw）
 - **xyz坐标**：毫米（mm）
 - **rpy姿态**：弧度（rad）
-- **示例点数**：645个
+- **示例行**：`477.916742,-166.917097,272.791589,3.069469,-0.067424,0.036130`
+- **轨迹点数**：645个
+
+### 实验数据记录
+工作空间包含多次实验的轨迹跟踪数据：
+- `trajectory/01161418/` - 2026年1月16日14:18实验数据
+- `trajectory/01161451_mirror/` - 2026年1月16日14:51镜像轨迹实验
+- `trajectory/01191423/` - 2026年1月19日14:23实验数据
+- `trajectory/01191423_mirror/` - 2026年1月19日14:59镜像轨迹实验
+
+每个目录包含：
+- `expected_trajectory.csv` - 期望轨迹（位姿）
+- `actual_trajectory.csv` - 实际执行轨迹（位姿）
+- 误差分析图表（PNG格式）
 
 ### 速度控制
 **方法：** 手动时间戳计算
@@ -81,21 +93,31 @@ double joint_speed = 0.1;  // rad/s，可调整：0.05=更慢，0.2=更快
 
 **1. 滑动窗口误差分析**
 ```bash
-# 采集轨迹数据
+# 采集轨迹数据（执行轨迹时自动记录期望值与实际值）
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 
 # 分析误差（自动对齐+统计）
-python3 trajectory/scripts/sliding_window_analysis.py
+cd /home/xuhongwei/AUBO_i10/trajectory/scripts
+python3 sliding_window_analysis.py
 ```
 
 **输出：**
-- 5张分析图表（3D对比、误差曲线、姿态误差等）
-- 匹配结果CSV文件
-- 终端统计摘要
+- 5张分析图表（3D对比、位置误差曲线、姿态误差曲线等）
+- 匹配结果CSV文件（包含对齐后的期望与实际轨迹）
+- 终端统计摘要（均值、标准差、最大误差等）
 
-**2. 3D轨迹可视化**
+**2. 误差分布分析**
 ```bash
-python3 trajectory/scripts/visualize_trajectories_3d.py
+python3 analyze_error_distribution.py
+```
+
+**输出：**
+- 误差分布直方图
+- 统计特性分析
+
+**3. 3D轨迹可视化**
+```bash
+python3 visualize_trajectories_3d.py
 ```
 
 **输出：**
@@ -112,33 +134,63 @@ AUBO_i10/
 │   ├── aubo_ros2_driver/              # 官方 AUBO ROS2 驱动包
 │   │   ├── aubo_description/          # URDF 模型
 │   │   ├── aubo_moveit_config/        # MoveIt2 配置
-│   │   └── aubo_ros2_driver/          # 驱动核心
+│   │   ├── aubo_ros2_driver/          # 驱动核心
+│   │   ├── aubo_msgs/                 # 消息定义
+│   │   ├── aubo_dashboard_msgs/       # 仪表板消息
+│   │   ├── aubo_gazebo/               # Gazebo 仿真
+│   │   └── ros_joints_plan/           # 关节规划
 │   │
 │   └── aubo_i10_moveit_control/       # 🌟 MoveIt2 控制包
 │       ├── src/
-│       │   ├── scene_setup_node.cpp       # 场景设置（障碍物）
-│       │   ├── basic_control.cpp          # 基础控制演示
-│       │   └── trajectory_following.cpp   # CSV轨迹跟随（含速度控制）
+│       │   ├── scene_setup_node.cpp               # 场景设置（障碍物）
+│       │   ├── basic_control.cpp                  # 基础控制演示
+│       │   ├── trajectory_following.cpp           # CSV轨迹跟随
+│       │   └── trajectory_following_with_analysis.cpp  # 轨迹跟随+数据记录
 │       ├── launch/
-│       │   └── aubo_moveit_control.launch.py  # 一键启动
+│       │   ├── aubo_moveit_control.launch.py      # 一键启动（全套环境）
+│       │   ├── trajectory_following.launch.py     # 轨迹跟随启动
+│       │   └── trajectory_following_with_analysis.launch.py  # 带分析启动
+│       ├── config/
+│       │   └── aubo_i10.yaml                      # 机械臂配置
 │       └── CMakeLists.txt
 │
-├── trajectory/                        # 轨迹数据文件
-│   ├── trajectory_radians.csv         # 645个原始轨迹点
-│   ├── trajectory_radians_mirror.csv  # 645个镜像轨迹点
+├── trajectory/                        # 轨迹数据与分析
+│   ├── trajectory_radians.csv         # 645点原始轨迹（xyz-mm, rpy-rad）
+│   ├── trajectory_radians_mirror.csv  # 645点镜像轨迹
+│   ├── 01161418/                      # 实验数据（2026-01-16 14:18）
+│   ├── 01161451_mirror/               # 实验数据（镜像）
+│   ├── 01191423/                      # 实验数据（2026-01-19 14:23）
+│   ├── 01191423_mirror/               # 实验数据（镜像）
 │   └── scripts/
 │       ├── sliding_window_analysis.py     # 滑动窗口误差分析
+│       ├── analyze_error_distribution.py  # 误差分布分析
 │       └── visualize_trajectories_3d.py   # 3D轨迹可视化
+│
+├── references/                        # 参考项目
+│   ├── easy_handeye2/                 # 手眼标定
+│   ├── nav_-pick/                     # 导航与抓取
+│   └── moveit2_handeye_calib/         # MoveIt2手眼标定
+│
 ├── build/                             # 编译输出
 ├── install/                           # 安装目录
-└── log/                               # 日志
+├── log/                               # 日志（包含大量构建历史）
+├── 目前.txt                           # 当前状态笔记
+└── README.md                          # 本文档
 ```
 
 ---
 
 ## 🎯 控制示例说明
 
-### 1. Basic Control（基础控制）
+### 1. Scene Setup Node（场景配置节点）
+
+**功能：**
+- 自动添加桌面障碍物（1m×2m）
+- 添加后墙障碍物（x=-1.2m）
+- 发布末端轨迹到 `/ee_trajectory` 话题
+- 由 `aubo_moveit_control.launch.py` 自动启动
+
+### 2. Basic Control（基础控制）
 
 **演示内容：**
 1. 关节空间运动
@@ -146,10 +198,15 @@ AUBO_i10/
 3. 沿末端坐标系 Z 轴进刀（-10cm）
 4. 沿末端坐标系 Z 轴退刀（+10cm）
 
-### 2. Trajectory Following（轨迹跟随）
+**使用方法：**
+```bash
+ros2 run aubo_i10_moveit_control basic_control
+```
+
+### 3. Trajectory Following（轨迹跟随）
 
 **核心功能：**
-- 从CSV文件加载轨迹点
+- 从CSV文件加载轨迹点（xyz坐标+rpy姿态）
 - 固定末端姿态（垂直向下）
 - **精确速度控制**（0.1 rad/s关节速度）
 - RViz可视化和交互确认
@@ -163,6 +220,14 @@ void setManualTrajectoryTiming(trajectory, max_joint_speed, node);
 - 设置每个点的速度字段（velocities）
 - 设置加速度为0（匀速运动）
 - 最后一个点速度设为0（停止）
+
+### 4. Trajectory Following with Analysis（轨迹跟随+分析）
+
+**功能增强：**
+- 在执行轨迹的同时记录实际轨迹数据
+- 记录内容：期望位姿（xyz+rpy）+ 实际位姿（xyz+rpy）
+- 数据保存为CSV格式，便于后续分析
+- 支持多次实验对比
 
 ---
 
@@ -363,7 +428,9 @@ colcon build
 ✅ TRRT规划算法（配置文件级别设置）  
 ✅ 碰撞场景管理（桌子1m×2m + 后墙x=-1.2m）  
 ✅ 基础控制和轨迹跟随功能  
-✅ 简化架构（环境配置分离，直接用MoveIt2 API）
+✅ 轨迹跟踪精度分析（位姿误差记录与分析）  
+✅ 简化架构（环境配置分离，直接用MoveIt2 API）  
+✅ 多次实验数据记录（01161418, 01161451_mirror, 01191423, 01191423_mirror）
 
 ### 配置层次说明
 
@@ -373,10 +440,11 @@ colcon build
 | **规划器** | `ompl_planning.yaml` | 默认TRRT，适合障碍物环境 |
 | **规划超时** | `launch文件` | MoveGroup参数（10秒） |
 | **速度限制** | `控制程序` | 各程序根据需求设置 |
+| **机械臂IP** | `aubo_i10.yaml` | 当前配置为192.168.1.60 |
 
 ### 添加新控制程序
 
-1. 创建新的cpp文件到 `src/`
+1. 创建新的cpp文件到 `src/aubo_i10_moveit_control/src/`
 2. 直接使用MoveIt2 API（无需设置规划器）：
    ```cpp
    auto node = std::make_shared<rclcpp::Node>("my_control");
@@ -385,8 +453,18 @@ colcon build
    move_group->setMaxVelocityScalingFactor(0.1);
    // 开始你的控制逻辑
    ```
-3. 在CMakeLists.txt添加可执行文件
-4. 编译运行
+3. 在 `CMakeLists.txt` 添加可执行文件：
+   ```cmake
+   add_executable(my_control src/my_control.cpp)
+   ament_target_dependencies(my_control rclcpp moveit_ros_planning_interface)
+   install(TARGETS my_control DESTINATION lib/${PROJECT_NAME})
+   ```
+4. 编译运行：
+   ```bash
+   colcon build --packages-select aubo_i10_moveit_control
+   source install/setup.bash
+   ros2 run aubo_i10_moveit_control my_control
+   ```
 
 ### 贡献指南
 
@@ -400,4 +478,11 @@ colcon build
 
 ---
 
-**最后更新**: 2026年1月16日
+**最后更新**: 2026年1月22日
+
+**关键改进记录：**
+- 2026-01-22: 更新README，补充实验数据记录、分析工具详情和完整项目结构
+- 2026-01-19: 添加误差分布分析工具，完成多次镜像轨迹实验
+- 2026-01-16: 实现轨迹跟踪分析功能，记录位姿误差数据
+- 2026-01-14: 完成基础控制与轨迹跟随功能
+- 2026-01-12: 初始化项目，配置TRRT规划器和场景管理

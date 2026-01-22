@@ -1,0 +1,24 @@
+# AUBO i10 喷漆系统配置文件
+# 基于行为树架构的MoveIt2控制
+
+/**:
+  ros__parameters:
+    # ========== 预定义关节位姿 ==========
+    # 单位：度（系统自动转换为弧度）
+    joint_positions:
+      home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
+      pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
+      safe_pose: [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]
+      reset_pose: [0.0, -45.0, 90.0, -45.0, 90.0, 0.0]
+
+    # ========== 轨迹跟随配置 ==========
+    trajectory:
+      # CSV轨迹文件路径
+      csv_file: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"
+      csv_file_mirror: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv"
+      
+      # 笛卡尔速度 (m/s)
+      cartesian_speed: 0.05
+      
+      # 是否使用镜像轨迹
+      use_mirror: false
