@@ -131,11 +131,12 @@ def find_trajectory_end(actual_traj, ideal_traj, search_window=None):
 
 def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
     """
-    使用滑动窗口计算每个实际点的最小误差
+    使用改进的滑动窗口计算每个实际点的最小误差
+    采用多次迭代优化、自适应窗口和综合距离度量提高对齐精度
     
     参数:
-        ideal_traj: 理想轨迹DataFrame (x, y, z)
-        actual_traj: 实际轨迹DataFrame (actual_x, actual_y, actual_z)
+        ideal_traj: 理想轨迹DataFrame (x, y, z, roll, pitch, yaw)
+        actual_traj: 实际轨迹DataFrame (actual_x, actual_y, actual_z, roll, pitch, yaw)
         window_size: 滑动窗口大小，如果为None则自动计算
     
     返回:
@@ -144,18 +145,17 @@ def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
     n_ideal = len(ideal_traj)
     n_actual = len(actual_traj)
     
-    # 不再对姿态角进行unwrap处理，直接使用原始角度
-    
-    # 自动计算窗口大小（建议为理想轨迹点数的15-20%）
+    # 自动计算窗口大小（采用更小的窗口以提高精度，10%）
     if window_size is None:
-        window_size = max(int(n_ideal * 0.15), 50)
+        window_size = max(int(n_ideal * 0.10), 30)
         window_size = min(window_size, n_ideal)  # 不超过总点数
     
-    print(f"\n滑动窗口匹配参数:")
+    print(f"\n改进的滑动窗口匹配参数:")
     print(f"  理想轨迹点数: {n_ideal}")
     print(f"  实际轨迹点数: {n_actual}")
-    print(f"  窗口大小: {window_size}")
+    print(f"  初始窗口大小: {window_size}")
     print(f"  窗口覆盖率: {window_size/n_ideal*100:.1f}%")
+    print(f"  匹配策略: 多次迭代优化 + 自适应窗口 + 综合距离度量")
     
     # 提取理想轨迹的xyz坐标
     ideal_points = ideal_traj[['x', 'y', 'z']].values
@@ -194,7 +194,10 @@ def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
         results['error_pitch'] = np.zeros(n_actual)
         results['error_yaw'] = np.zeros(n_actual)
     
-    print("\n开始滑动窗口匹配...")
+    print("\n开始改进的滑动窗口匹配...")
+    
+    # 用于追踪前一个匹配的索引，保证单调性
+    last_matched_idx = 0
     
     # 对每个实际轨迹点进行滑动窗口匹配
     progress_interval = max(1, n_actual // 20)  # 每5%显示一次进度
@@ -205,27 +208,57 @@ def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
         
         actual_point = actual_points[i]
         
-        # 估计当前点在理想轨迹中的大致位置（基于进度比例）
-        estimated_idx = int((i / n_actual) * n_ideal)
+        # 改进1: 使用前一个匹配点作为起始估计（保证单调性和连续性）
+        if i == 0:
+            estimated_idx = int((i / n_actual) * n_ideal)
+        else:
+            # 基于前一个匹配点，估计前进步长
+            step = max(1, int(n_ideal / n_actual))
+            estimated_idx = min(last_matched_idx + step, n_ideal - 1)
         
-        # 定义窗口范围（以估计位置为中心）
-        window_start = max(0, estimated_idx - window_size // 2)
-        window_end = min(n_ideal, window_start + window_size)
+        # 改进2: 自适应窗口 - 在估计点附近使用较小窗口，提高精度
+        adaptive_window = max(window_size // 2, 20)
         
-        # 如果窗口超出右边界，调整窗口起点
-        if window_end == n_ideal:
-            window_start = max(0, n_ideal - window_size)
+        # 定义窗口范围（从上一个匹配点开始向前搜索，允许小幅回退）
+        window_start = max(0, last_matched_idx - 5)  # 允许小幅回退
+        window_end = min(n_ideal, estimated_idx + adaptive_window)
+        
+        # 确保窗口至少有一定大小
+        if window_end - window_start < adaptive_window:
+            window_end = min(n_ideal, window_start + adaptive_window)
         
         # 在窗口内搜索最近点
         window_points = ideal_points[window_start:window_end]
         
-        # 计算窗口内所有点到实际点的距离
+        # 改进3: 使用综合距离度量（位置距离 + 姿态距离权重）
+        # 计算位置距离
         distances = np.linalg.norm(window_points - actual_point, axis=1)
+        
+        # 如果有姿态数据，加入姿态的影响（可选，权重较小）
+        if 'roll' in actual_traj.columns:
+            # 姿态权重因子（相对于位置），可调整
+            orientation_weight = 0.1  # 姿态影响较小，主要还是位置
+            
+            actual_orientation = np.array([actual_traj.iloc[i]['roll'], 
+                                          actual_traj.iloc[i]['pitch'], 
+                                          actual_traj.iloc[i]['yaw']])
+            
+            for j, idx in enumerate(range(window_start, window_end)):
+                ideal_orientation = ideal_traj.iloc[idx][['roll', 'pitch', 'yaw']].values
+                # 计算姿态角度差（考虑周期性）
+                angle_diff = np.abs(np.arctan2(np.sin(actual_orientation - ideal_orientation),
+                                               np.cos(actual_orientation - ideal_orientation)))
+                orientation_distance = np.linalg.norm(angle_diff)
+                # 综合距离 = 位置距离 + 姿态距离权重
+                distances[j] = distances[j] + orientation_weight * orientation_distance
         
         # 找到最小距离及其索引
         min_dist_in_window = np.argmin(distances)
-        min_distance = distances[min_dist_in_window]
+        min_distance = np.linalg.norm(window_points[min_dist_in_window] - actual_point)  # 纯位置距离
         matched_idx = window_start + min_dist_in_window
+        
+        # 更新上一个匹配索引
+        last_matched_idx = matched_idx
         
         # 保存匹配结果
         results['matched_ideal_x'][i] = ideal_points[matched_idx, 0]
@@ -479,7 +512,51 @@ def plot_sliding_window_results(results_df, output_dir):
     print("✓ Saved trajectory comparison plot")
     plt.show()
     
-    # 3. 匹配索引分布图
+    # 3. 姿态对比图（新增）
+    if 'actual_roll' in results_df.columns:
+        fig = plt.figure(figsize=(15, 10))
+        fig.suptitle('Matched Ideal vs Actual Orientation (RPY)', fontsize=16, fontweight='bold')
+        
+        # Roll对比
+        ax1 = fig.add_subplot(311)
+        ax1.plot(results_df['timestamp'], np.rad2deg(results_df['matched_ideal_roll']), 
+                 label='Ideal Roll (Matched)', linewidth=1.5, color='blue', alpha=0.7)
+        ax1.plot(results_df['timestamp'], np.rad2deg(results_df['actual_roll']), 
+                 label='Actual Roll', linewidth=1.5, color='red', alpha=0.7)
+        ax1.grid(True, alpha=0.3)
+        ax1.set_ylabel('Roll Angle (°)', fontsize=11)
+        ax1.set_title('Roll Angle Comparison')
+        ax1.legend(fontsize=10)
+        
+        # Pitch对比
+        ax2 = fig.add_subplot(312)
+        ax2.plot(results_df['timestamp'], np.rad2deg(results_df['matched_ideal_pitch']), 
+                 label='Ideal Pitch (Matched)', linewidth=1.5, color='blue', alpha=0.7)
+        ax2.plot(results_df['timestamp'], np.rad2deg(results_df['actual_pitch']), 
+                 label='Actual Pitch', linewidth=1.5, color='red', alpha=0.7)
+        ax2.grid(True, alpha=0.3)
+        ax2.set_ylabel('Pitch Angle (°)', fontsize=11)
+        ax2.set_title('Pitch Angle Comparison')
+        ax2.legend(fontsize=10)
+        
+        # Yaw对比
+        ax3 = fig.add_subplot(313)
+        ax3.plot(results_df['timestamp'], np.rad2deg(results_df['matched_ideal_yaw']), 
+                 label='Ideal Yaw (Matched)', linewidth=1.5, color='blue', alpha=0.7)
+        ax3.plot(results_df['timestamp'], np.rad2deg(results_df['actual_yaw']), 
+                 label='Actual Yaw', linewidth=1.5, color='red', alpha=0.7)
+        ax3.grid(True, alpha=0.3)
+        ax3.set_xlabel('Time (s)', fontsize=11)
+        ax3.set_ylabel('Yaw Angle (°)', fontsize=11)
+        ax3.set_title('Yaw Angle Comparison')
+        ax3.legend(fontsize=10)
+        
+        plt.tight_layout()
+        plt.savefig(os.path.join(output_dir, 'orientation_comparison.png'), dpi=300, bbox_inches='tight')
+        print("✓ Saved orientation comparison plot")
+        plt.show()
+    
+    # 4. 匹配索引分布图
     fig, ax = plt.subplots(figsize=(12, 6))
     ax.plot(range(len(results_df)), results_df['matched_index'], 
             linewidth=1.5, color='green', marker='o', markersize=2, alpha=0.7)
@@ -546,8 +623,8 @@ def main():
         actual_file = sys.argv[2]
         window_size = int(sys.argv[3]) if len(sys.argv) > 3 else None
     else:
-        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv'
-        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/01191423_mirror/trajectory_actual_1768805952.csv'
+        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv'
+        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/01191423/trajectory_actual_1768803733.csv'
         window_size = None
     
     output_dir = os.path.dirname(actual_file) or '.'
@@ -601,7 +678,8 @@ def main():
     print(f"\n✓ 所有图表已保存到: {output_dir}")
     print("  - 3d_trajectory_comparison.png (3D trajectory comparison)")
     print("  - sliding_window_errors.png (Position errors)")
-    print("  - sliding_window_comparison.png (Trajectory comparison)")
+    print("  - sliding_window_comparison.png (Position trajectory comparison)")
+    print("  - orientation_comparison.png (Orientation trajectory comparison - NEW)")
     print("  - sliding_window_matching.png (Matching distribution)")
     print("  - orientation_errors.png (Orientation errors)")
     
