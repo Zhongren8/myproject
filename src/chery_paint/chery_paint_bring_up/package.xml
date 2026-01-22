@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>chery_paint_bring_up</name>
+  <version>1.0.0</version>
+  <description>启动文件和配置 - AUBO i10 喷漆系统</description>
+  
+  <maintainer email="xuhongwei@example.com">xuhongwei</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <exec_depend>chery_paint_ros2</exec_depend>
+  <exec_depend>chery_paint_msg</exec_depend>
+  <exec_depend>aubo_moveit_config</exec_depend>
+  <exec_depend>aubo_ros2_driver</exec_depend>
+
+  <test_depend>ament_lint_auto</test_depend>
+  <test_depend>ament_lint_common</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

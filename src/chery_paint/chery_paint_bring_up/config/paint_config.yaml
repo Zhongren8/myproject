@@ -1,0 +1,10 @@
+# paint_config.yaml - AUBO i10 喷漆系统配置文件
+
+/**:
+  ros__parameters:
+    # 轨迹配置
+    trajectory:
+      csv_file: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"
+      csv_file_mirror: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv"
+      cartesian_speed: 0.05
+      use_mirror: false

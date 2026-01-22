@@ -1,0 +1,10 @@
+# SendCommand.srv - 喷漆系统命令服务接口
+
+# 请求字段
+string command    # 命令字符串 (paint, paint_loop, reset, test, stop等)
+
+---
+
+# 响应字段
+bool success      # 命令是否成功接收
+string message    # 响应消息

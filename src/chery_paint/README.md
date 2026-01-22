@@ -6,36 +6,86 @@
 
 ## 📦 系统概述
 
-本系统将原有的 C++ MoveIt2 控制系统迁移到 Python 行为树架构，提供更灵活的任务调度和状态管理。系统由两个ROS2包组成：
+本系统采用 Python 行为树架构实现 AUBO i10 机械臂的喷漆控制，支持动态任务管理、MoveIt2 运动规划和轨迹跟随。
 
 ### 📦 包组成
 
 | 包名 | 类型 | 功能 |
 |------|------|------|
-| **chery_paint_ros2** | ament_python | 核心功能包：行为树任务、控制节点、配置 |
-| **chery_paint_bring_up** | ament_python | 启动包：launch文件、系统集成 |
+| **chery_paint_ros2** | ament_python | 核心功能：行为定义、任务组合、控制节点 |
+| **chery_paint_msg** | ament_cmake | 消息和服务定义 |
+| **chery_paint_bring_up** | ament_cmake | 启动文件和系统配置 |
+
+### 🏗️ 架构设计
+
+```
+chery_paint_ros2/
+├── behaviors.py        # 基础行为定义（原子操作）
+│   ├── MoveToNamedPose       - 移动到命名位姿
+│   ├── ExecutePaintTrajectory - 执行喷漆轨迹
+│   └── CustomDelay           - 延时行为
+│
+├── tasks.py            # 任务定义（行为组合）
+│   ├── create_paint_task()      - 标准喷漆任务
+│   ├── create_reset_task()      - 复位任务
+│   ├── create_test_task()       - 位姿测试任务
+│   └── create_safe_paint_task() - 带安全检查的喷漆任务
+│
+└── scripts/
+    └── pytrees_node.py  # 行为树管理节点
+        - 动态任务插入/删除
+        - 命令接收与处理
+        - 循环模式支持
+```
 
 ### ✨ 核心特性
 
 - 🌳 **行为树架构**: 基于 `py_trees` 的模块化任务管理
+- 🔄 **动态任务管理**: 任务执行完成后自动从树中删除
 - 🤖 **MoveIt2 集成**: 支持关节空间和笛卡尔空间运动规划
-- 📍 **命名位姿**: YAML配置预定义位姿（home, pre_paint, safe_pose等）
+- 📍 **命名位姿**: 预定义位姿配置（home, pre_paint, safe_pose等）
 - 🎨 **轨迹跟随**: CSV轨迹文件加载和笛卡尔路径执行
-- 🔄 **安装依赖
+- 🔁 **循环执行**: 支持单次和循环喷漆模式
+- 🛡️ **独立消息包**: 完全独立的服务接口定义
+
+---
+
+## 🚀 快速开始
+
+### 1. 安装依赖
 
 ```bash
-# ROS2 依赖
+# ROS2 核心依赖
 sudo apt install -y \
     ros-humble-py-trees \
     ros-humble-py-trees-ros-interfaces \
     ros-humble-py-trees-ros \
-    3. 启动系统
+    ros-humble-moveit \
+    ros-humble-moveit-ros-planning-interface
+
+# Python依赖
+pip3 install py_trees
+```
+
+### 2. 编译系统
+
+```bash
+cd /home/xuhongwei/AUBO_i10
+
+# 编译所有chery_paint包
+colcon build --packages-select chery_paint_msg chery_paint_ros2 chery_paint_bring_up
+
+# 刷新环境
+source install/setup.bash
+```
+
+### 3. 启动系统
 
 #### 方式一：完整启动（推荐）
 
 ```bash
-# 一键启动MoveIt2 + 喷漆节点
-ros2 launch chery_paint_bring_up paint_full.launch.py
+# 启动MoveIt2和喷漆节点
+ros2 launch chery_paint_bring_up paint_system.launch.py
 ```
 
 #### 方式二：分步启动
@@ -45,98 +95,139 @@ ros2 launch chery_paint_bring_up paint_full.launch.py
 ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 
 # 终端2: 启动喷漆节点
-ros2 launch chery_paint_bring_up paint.launch.py
+ros2 launch chery_paint_bring_up paint_system.launch.py
 ```
 
-### 4. 控制喷漆
+### 4. 发送控制命令
 
 ```bash
-# 方式1: 服务调用
-ros2 service call /paint_node/send_command std_srvs/srv/SetBool "{data: true}"
+# 启动单次喷漆任务
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'paint'}"
 
-# 方式2: 命令行工具（如果实现）
-ros2 run chery_paint_bring_up paint_control --start
-colcon build --packages-select chery_paint_ros2
-source install/setup.bash
-```
+# 启动循环喷漆任务
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'paint_loop'}"
 
-### 2. 启动MoveIt2环境
+# 复位到Home位姿
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'reset'}"
 
-```bash
-# 终端1: 启动MoveIt2控制环境
-ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
-```
+# 执行测试任务
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'test'}"
 
-### 3. 启动喷漆节点
-
-```bash
-# 终端2: 启动行为树喷漆节点（使用chery_paint_bring_up包的launch文件）
-ros2 launch chery_paint_bring_up paint.launch.py
-```
-
-### 4. 发送喷漆命令
-
-```bash
-# 终端3: 启动喷漆任务
-ros2 service call /paint_node/send_command std_srvs/srv/SetBool "{data: true}"
-
-# 停止任务
-ros2 service call /paint_node/send_command std_srvs/srv/SetBool "{data: false}"
+# 停止当前任务
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'stop'}"
 ```
 
 ---
 
-## 📋 行为树任务
+## 📋 任务定义
 
-### 喷漆任务流程
+### 1. 标准喷漆任务 (paint)
 
 ```
 PaintTask (Sequence)
-├── 1. MoveToPre      - 移动到预喷漆位姿
+├── 1. MoveToPre      - 移动到预喷漆位姿 (pre_paint)
 ├── 2. Stabilize      - 延时1秒稳定
 ├── 3. ExecutePaint   - 执行喷漆轨迹跟随
 ├── 4. Complete       - 延时1秒完成
-└── 5. MoveToSafe     - 移动到安全位姿
+└── 5. MoveToHome     - 移动到Home位姿
 ```
 
-### 行为类说明
+**代码示例** (tasks.py):
+```python
+def create_paint_task(csv_file, cartesian_speed=0.05, use_mirror=False):
+    sequence = py_trees.composites.Sequence("PaintTask", memory=True)
+    sequence.add_child(MoveToNamedPose("1.MoveToPre", pose_name="pre_paint"))
+    sequence.add_child(CustomDelay("2.Stabilize", delay_seconds=1.0))
+    sequence.add_child(ExecutePaintTrajectory("3.ExecutePaint", csv_file, cartesian_speed, use_mirror))
+    sequence.add_child(CustomDelay("4.Complete", delay_seconds=1.0))
+    sequence.add_child(MoveToNamedPose("5.MoveToHome", pose_name="home"))
+    return sequence
+```
 
-#### 1. MoveToNamedPose
-**功能**: 移动机械臂到YAML配置的命名位姿
+### 2. 安全喷漆任务 (paint_safe)
+
+增加了安全位姿作为起点和终点：
+
+```
+SafePaintTask (Sequence)
+├── 1. MoveToSafe     - 移动到安全位姿
+├── 2. SafeDelay      - 延时1秒
+├── 3. MoveToPre      - 移动到预喷漆位姿
+├── 4. Stabilize      - 延时1秒稳定
+├── 5. ExecutePaint   - 执行喷漆轨迹跟随
+├── 6. Complete       - 延时1秒完成
+├── 7. ReturnToSafe   - 返回安全位姿
+└── 8. MoveToHome     - 移动到Home位姿
+```
+
+### 3. 测试任务 (test)
+
+依次访问各个位姿进行系统测试：
+
+```
+TestTask (Sequence)
+├── 1. Home           - 移动到Home
+├── 2. Delay          - 延时2秒
+├── 3. PrePaint       - 移动到Pre Paint
+├── 4. Delay          - 延时2秒
+├── 5. Safe           - 移动到Safe
+├── 6. Delay          - 延时2秒
+└── 7. ReturnHome     - 返回Home
+```
+
+---
+
+## 🧩 基础行为说明
+
+### 1. MoveToNamedPose
+
+**功能**: 移动机械臂到预定义的命名位姿
 
 **参数**:
-- `pose_name`: 位姿名称（home, pre_paint, safe_pose等）
-- `static_pose`: 是否为静态目标（True=固定，False=从黑板读取）
+- `pose_name` (str): 位姿名称（home, pre_paint, safe_pose等）
+- `static_pose` (bool): 是否为静态目标
 
-**配置示例** (`config/paint_config.yaml`):
-```yaml
-joint_positions:
-  home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]        # 初始位姿
-  pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]   # 预喷漆位姿
-  safe_pose: [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]      # 安全位姿
+**实现** (behaviors.py):
+```python
+class MoveToNamedPose(py_trees.behaviour.Behaviour):
+    def __init__(self, name, pose_name, static_pose=True):
+        super().__init__(name=name)
+        self.pose_name = pose_name
+        self.static_pose = static_pose
+        # MoveIt2规划参数（硬编码）
+        self.group_name = "manipulator"
+        self.end_effector_link = "wrist3_Link"
 ```
 
-#### 2. ExecutePaintTrajectory
+### 2. ExecutePaintTrajectory
+
 **功能**: 从CSV文件加载轨迹并执行笛卡尔路径跟随
 
 **参数**:
-- `csv_file`: CSV轨迹文件路径
-- `cartesian_speed`: 笛卡尔速度（m/s），默认0.05
-- `use_mirror`: 是否使用镜像轨迹
+- `csv_file` (str): CSV轨迹文件路径
+- `cartesian_speed` (float): 笛卡尔速度 (m/s)，默认0.05
+- `use_mirror` (bool): 是否使用镜像轨迹
 
 **CSV格式** (x,y,z,roll,pitch,yaw):
-```
+```csv
 477.916742,-166.917097,272.791589,3.069469,-0.067424,0.036130
 479.916888,-166.844764,272.927245,3.068815,-0.067927,0.036168
+481.917033,-166.772447,273.062912,3.068160,-0.068429,0.036206
 ```
-- xyz: 毫米
+- xyz: 毫米（自动转换为米）
 - rpy: 弧度
 
-#### 3. CustomDelay
-**功能**: 延时行为
+### 3. CustomDelay
+
+**功能**: 延时行为，用于位姿稳定或流程控制
 
 **参数**:
-- `delay_seconds`: 延时秒数
+- `delay_seconds` (float): 延时秒数
 
 ---
 
@@ -144,318 +235,342 @@ joint_positions:
 
 ### paint_config.yaml
 
+位置: `chery_paint_bring_up/config/paint_config.yaml`
+
 ```yaml
 /**:
   ros__parameters:
-    # 预定义关节位姿（度）
-    joint_positions:
-      home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
-      pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
-      safe_pose: [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]
-
     # 轨迹配置
     trajectory:
       csv_file: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"
-      cartesian_speed: 0.05  # m/s
+      csv_file_mirror: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv"
+      cartesian_speed: 0.05
       use_mirror: false
-
-    # 注意：MoveIt和行为树配置已硬编码到代码中
-    # - group_name: "manipulator"
-    # 系统架构
-
-```
-chery_paint/                              # 喷漆系统根目录
-├── README.md                             # 本文档（系统总览）
-│
-├── chery_paint_ros2/                     # 核心功能包
-│   ├── chery_paint_ros2/                 # Python模块
-│   │   ├── __init__.py
-│   │   ├── bt_tasks.py                   # 行为树任务定义
-│   │   │   ├── MoveToNamedPose           # 移动到命名位姿行为
-│   │   │   ├── ExecutePaintTrajectory    # 执行喷漆轨迹行为
-│   │   │   └── CustomDelay               # 延时行为
-│   │   └── scripts/
-│   │       ├── __init__.py
-│   │       └── paint_node.py             # 主控制节点
-│   ├── config/
-│   │   └── paint_config.yaml             # 系统配置文件
-│   ├── resource/
-│   │   └── chery_paint_ros2              # ROS2资源标记
-│   ├── package.xml                       # 包描述
-│   ├── setup.py                          # 安装脚本
-│   ├── setup.cfg                         # 安装配置
-│   └── CHANGELOG.md                      # 变更日志
-│
-└── chery_paint_bring_up/                 # 启动包
-    ├── launch/
-    │   ├── paint.launch.py               # 喷漆节点启动
-    │   └── paint_full.launch.py          # 完整系统启动（MoveIt2+喷漆）
-    ├── config/
-    │   └── (可选的启动配置)
-    ├── package.xml                       # 包描述
-    └── setup.py                          # 安装脚本
 ```
 
-### 包职责分工
+### 硬编码参数
 
-| 包 | 职责 | 主要内容 |
-|---|------|----------|
-| **chery_paint_ros2** | 核心功能 | 行为树任务、控制逻辑、配置文件 |
-| **chery_paint_bring_up** | 系统集成 | Launch文件、参数管理、节点编排 | ├── bt_tasks.py              # 行为树任务定义
-│   └── scripts/
-│       ├── __init__.py
-│       └── paint_node.py        # 主控制节点
-├── config/
-│   └── paint_config.yaml        # 配置文件
-├── launch/
-│   └── paint.launch.py          # 启动文件
-├── resource/
-│   └── chery_paint_ros2
-├── package.xml
-├── resource/
-│   └── chery_paint_ros2
-├── package.xml
-├── setup.py
-├── setup.cfg
-└── README.md
+以下参数在代码中硬编码（behaviors.py, pytrees_node.py）：
 
-注意：launch文件位于 chery_paint_bring_up 包中
+```python
+# MoveIt2参数
+group_name = "manipulator"          # 规划组名称
+end_effector_link = "wrist3_Link"   # 末端执行器链接
 
-### ROS2 依赖
-```bash
-sudo apt install -y \
-    ros-humble-py-trees \
-    ro节点状态
-```bash
-# 查看所有节点
-ros2 node list
-
-# 查看paint_node详细信息
-ros2 node info /paint_node
-
-# 查看行为树日志（详细状态转换）
-ros2 launch chery_paint_bring_up paint.launch.py
+# 行为树参数
+tick_rate = 20  # Hz - 行为树更新频率
 ```
 
-### 检查MoveIt2连接
-```bash
-# 确认 move_action 服务可用
-ros2 action list | grep move_action
+---
 
-# 查看MoveGroup服务
-ros2 service list | grep move_group
-指南
+## 🔌 服务接口
+
+### SendCommand 服务
+
+**包**: `chery_paint_msg`
+
+**定义** (srv/SendCommand.srv):
+```
+# 请求字段
+string command    # 命令字符串
+
+---
+
+# 响应字段
+bool success      # 命令是否成功接收
+string message    # 响应消息
+```
+
+**支持的命令**:
+| 命令 | 功能 | 循环模式 |
+|------|------|----------|
+| `paint` | 执行单次喷漆任务 | ❌ |
+| `paint_loop` | 循环执行喷漆任务 | ✅ |
+| `paint_safe` | 执行带安全检查的喷漆任务 | ❌ |
+| `reset` | 复位到Home位姿 | ❌ |
+| `test` | 执行位姿测试任务 | ❌ |
+| `stop` | 停止当前任务 | N/A |
+
+**调用示例**:
+```bash
+# 请求
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'paint'}"
+
+# 响应
+success: True
+message: "命令 'paint' 已接收，开始执行"
+```
+
+---
+
+## 🔄 行为树管理节点
+
+### pytrees_node
+
+**节点**: `pytrees_node`  
+**包**: `chery_paint_ros2`  
+**文件**: `scripts/pytrees_node.py`
+
+#### 核心功能
+
+1. **动态任务插入** (pre_tick_handler):
+   - 接收命令后创建对应的任务树
+   - 递归设置所有行为的节点引用
+   - 插入到根节点的第一个位置
+
+2. **自动任务清理** (post_tick_handler):
+   - 检测任务状态（SUCCESS/FAILURE/RUNNING）
+   - 任务完成后自动从树中删除 (prune_subtree)
+   - 循环模式自动重启任务
+
+3. **黑板状态管理**:
+   ```python
+   blackboard.set("paint_count", count)     # 喷漆次数
+   blackboard.set("current_task", name)     # 当前任务名称
+   blackboard.set("task_status", status)    # 任务状态
+   ```
+
+#### 主循环
+
+```python
+# 20Hz tick频率
+period_ms = 1000.0 / 20  # 50ms
+
+while rclpy.ok():
+    # 处理ROS回调
+    rclpy.spin_once(paint_manager, timeout_sec=0.001)
+    
+    # Tick行为树
+    if current_time - last_tick_time >= period_ms / 1000.0:
+        paint_manager.tree.tick()
+        last_tick_time = current_time
+    
+    # 发布状态
+    status_publisher.publish(status_msg)
+    
+    # 睡眠保持频率
+    time.sleep(sleep_time)
+```
+
+---
+
+## 📊 话题和服务
+
+### 发布话题
+
+| 话题 | 类型 | 频率 | 说明 |
+|------|------|------|------|
+| `/paint_status` | std_msgs/String | 20Hz | 任务状态 (idle/running) |
+
+### 订阅话题
+
+无（通过MoveIt2 Action与规划器通信）
+
+### 提供服务
+
+| 服务 | 类型 | 说明 |
+|------|------|------|
+| `~/send_command` | chery_paint_msg/SendCommand | 接收控制命令 |
+
+### 调用服务
+
+| 服务 | 类型 | 说明 |
+|------|------|------|
+| `/move_action` | moveit_msgs/MoveGroup | MoveIt2运动规划 |
+
+---
+
+## 🛠️ 开发指南
 
 ### 添加新行为
 
-1. **创建行为类** - 在 `chery_paint_ros2/bt_tasks.py` 中：
-   ```python
-   class MyNewBehavior(py_trees.behaviour.Behaviour):
-       def __init__(self, name="MyBehavior", **kwargs):
-           super().__init__(name)
-           # 初始化参数
-       
-       def setup(self, **kwargs):
-           self.node = kwargs.get("node")
-           # 设置ROS2资源
-   ❓ 常见问题
+1. 在 `behaviors.py` 中定义新的行为类：
 
-### Q1: 编译失败提示找不到py_trees
+```python
+class MyNewBehavior(py_trees.behaviour.Behaviour):
+    def __init__(self, name, param1, param2):
+        super().__init__(name=name)
+        self.param1 = param1
+        self.param2 = param2
+        self.node = None
+    
+    def setup(self, node):
+        self.node = node
+    
+    def initialise(self):
+        # 任务开始时初始化
+        pass
+    
+    def update(self):
+        # 每次tick时执行
+        # 返回: SUCCESS, FAILURE, RUNNING
+        return py_trees.common.Status.SUCCESS
+    
+    def terminate(self, new_status):
+        # 任务结束时清理
+        pass
+```
+
+2. 在 `__init__.py` 中导出：
+
+```python
+from .behaviors import MyNewBehavior
+__all__ = ["MyNewBehavior", ...]
+```
+
+### 添加新任务
+
+在 `tasks.py` 中定义任务组合函数：
+
+```python
+def create_my_task(param1, param2):
+    """创建自定义任务"""
+    sequence = py_trees.composites.Sequence("MyTask", memory=True)
+    
+    # 添加行为
+    sequence.add_child(MoveToNamedPose("Step1", "home"))
+    sequence.add_child(MyNewBehavior("Step2", param1, param2))
+    sequence.add_child(CustomDelay("Step3", 1.0))
+    
+    return sequence
+```
+
+### 添加新命令
+
+在 `pytrees_node.py` 的 `create_work_tree()` 方法中添加：
+
+```python
+def create_work_tree(self, cmd):
+    if cmd == "my_command":
+        self.get_logger().info("创建自定义任务...")
+        self.loop = False
+        return create_my_task(param1, param2)
+    # ... 其他命令
+```
+
+---
+
+## 📁 文件结构
+
+```
+chery_paint/
+├── README.md                    # 本文件
+│
+├── chery_paint_msg/             # 消息和服务定义包
+│   ├── CMakeLists.txt
+│   ├── package.xml
+│   └── srv/
+│       └── SendCommand.srv      # 命令服务定义
+│
+├── chery_paint_ros2/            # 核心功能包
+│   ├── chery_paint_ros2/
+│   │   ├── __init__.py
+│   │   ├── behaviors.py         # 基础行为定义
+│   │   ├── tasks.py             # 任务组合定义
+│   │   └── scripts/
+│   │       └── pytrees_node.py  # 行为树管理节点
+│   ├── config/
+│   │   └── paint_config.yaml    # 配置文件
+│   ├── setup.py
+│   └── package.xml
+│
+└── chery_paint_bring_up/        # 启动文件包
+    ├── launch/
+    │   └── paint_system.launch.py  # 系统启动文件
+    ├── config/
+    │   └── paint_config.yaml       # 系统配置
+    ├── CMakeLists.txt
+    └── package.xml
+```
+
+---
+
+## 🐛 故障排查
+
+### 问题1: 节点无法启动
+
+**错误**: `ModuleNotFoundError: No module named 'chery_paint_msg'`
+
+**解决**:
 ```bash
-# 解决方案：安装依赖
-sudo apt install ros-humble-py-trees ros-humble-py-trees-ros
-pip3 install py_trees
+cd /home/xuhongwei/AUBO_i10
+colcon build --packages-select chery_paint_msg
+source install/setup.bash
 ```
 
-### Q2: 启动后没有反应
+### 问题2: MoveIt2规划失败
+
+**错误**: `PLANNING FAILED! Could not find plan to goal`
+
+**检查**:
+1. MoveIt2控制环境是否正常启动
+2. 目标位姿是否可达
+3. 关节限位是否合理
+
+**调试**:
 ```bash
-# 检查MoveIt2是否运行
-ros2 node list | grep move_group
-
-# 检查机械臂连接
-ping 192.168.1.60  # 假设机械臂IP
-
-# 查看节点日志
-ros2 launch chery_paint_bring_up paint.launch.py --log-level debug
+# 查看MoveIt2 RViz可视化
+ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 ```
 
-### Q3: 如何修改喷漆速度？
-编辑 `config/paint_config.yaml`：
-```yaml
-trajectory:
-  cartesian_speed: 0.08  # 修改此值（m/s）
+### 问题3: 轨迹跟随失败
+
+**错误**: `ExecutePaintTrajectory returned FAILURE`
+
+**检查**:
+1. CSV文件路径是否正确
+2. CSV格式是否正确（6列：x,y,z,roll,pitch,yaw）
+3. 轨迹点是否在工作空间内
+
+**调试**:
+```bash
+# 检查CSV文件
+head /home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv
 ```
 
-### Q4: 如何添加新的命名位姿？
-编辑 `config/paint_config.yaml`：
-```yaml
-joint_positions:
-  my_new_pose: [0.0, 45.0, 90.0, 0.0, 45.0, 0.0]
-```
+### 问题4: 循环模式无法停止
 
-### Q5: 行为树执行失败怎么办？
-1. 查看日志找到失败的行为节点
-2. 检查该行为的前置条件（如位姿是否可达）
-3. 使用 `--log-level debug` 获取详细信息
-4. 检查 `/paint_status` 话题的状态消息
+**解决**:
+```bash
+# 发送stop命令
+ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'stop'}"
+```
 
 ---
 
-## 🔗 相关文档
+## 📝 更新日志
 
-- **MoveIt2官方文档**: https://moveit.picknik.ai/humble/
-- **py_trees文档**: https://py-trees.readthedocs.io/
-- **AUBO SDK文档**: https://docs.aubo-robotics.cn/
-- **ROS2 Humble文档**: https://docs.ros.org/en/humble/
+### Version 1.0.0 (2026-01-22)
+
+#### 新增
+- ✅ 创建 `chery_paint_msg` 包 - 独立的服务定义
+- ✅ `pytrees_node.py` - 动态任务管理节点
+- ✅ `tasks.py` - 任务组合定义模块
+- ✅ `behaviors.py` - 基础行为定义模块
+- ✅ `chery_paint_bring_up` 包 - 系统启动和配置
+
+#### 改进
+- ✅ 架构分离：behaviors（原子操作）+ tasks（任务组合）+ pytrees_node（管理）
+- ✅ 动态任务管理：任务完成后自动删除
+- ✅ 循环模式支持：`paint_loop` 命令
+- ✅ 完全独立：不依赖外部包（除MoveIt2）
+
+#### 硬编码参数
+- MoveIt2: `group_name="manipulator"`, `end_effector_link="wrist3_Link"`
+- 行为树: `tick_rate=20Hz`
 
 ---
 
-## 📄 许可证
-
-Apache-2.0
-
----
-
-## 📞 支持与维护
+## 📞 联系方式
 
 - **维护者**: xuhongwei
-- **最后更新**: 2026年1月22日
-- **版本**: v1.0.1
-- **ROS2版本**: Humble
-- **Python版本**: 3.10+
-
----
-
-## 🎯 TODO
-
-- [ ] 添加循环喷漆模式
-- [ ] 实现碰撞检测和自动恢复
-- [ ] 添加轨迹记录和回放功能
-- [ ] 开发RViz可视化插件
-- [ ] 性能优化和速度提升
-- [ ] 添加单元测试和集成测试
-       def terminate(self, new_status):
-           # 清理资源
-           pass
-   ```
-
-2. **集成到任务树** - 在 `paint_node.py` 中：
-   ```python
-   def _create_paint_task(self):
-       paint_sequence = py_trees.composites.Sequence(...)
-       my_behavior = MyNewBehavior(name="MyStep")
-       paint_sequence.add_child(my_behavior)
-       return paint_sequence
-   ```
-
-### 修改任务流程
-
-编辑 `chery_paint_ros2/scripts/paint_node.py` 中的 `_create_paint_task()` 方法：
-```python
-def _create_paint_task(self):
-    # 修改任务顺序或添加新步骤
-    paint_sequence = py_trees.composites.Sequence(name="PaintTask")
-    paint_sequence.add_child(step1)
-    paint_sequence.add_child(step2)
-    # ... 添加更多步骤
-    return paint_sequence
-```
-
-### 添加新Launch文件
-
-在 `chery_paint_bring_up/launch/` 中创建新launch文件：
-```python
-from launch import LaunchDescription
-from launch_ros.actions import Node
-
-def generate_launch_description():
-    return LaunchDescription([
-        Node(
-            package='chery_paint_ros2',
-            executable='paint_node',
-            name='paint_node',
-            parameters=[...],
-        ),
-    ])
-```
-
-### 修改配置参数
-
-编辑 `chery_paint_ros2/config/paint_config.yaml`：
-```yaml
-/**:
-  ros__parameters:
-    joint_positions:
-      new_pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # 添加新位姿
-    trajectory:
-      new_param: value  # 添加新参数
-```
-ros2 topic list
-
-# 查看所有服务
-ros2 service list
-
-# 实时查看TF树
-ros2 run tf2_tools view_frames
-```
-
-### 行为树可视化（可选）
-```bash
-# 安装py_trees_ros_viewer（如果需要图形化调试）
-pip3 install py_trees_ros_viewer
-
-# 启动可视化工具
-py-trees-tree-viewer--------|
-| **语言** | C++ | Python |
-| **架构** | 顺序执行 | 行为树状态机 |
-| **扩展性** | 需重新编译 | 动态配置 |
-| **可读性** | 中等 | 高（树状结构清晰） |
-| **调试** | GDB | 行为树可视化 |
-| **性能** | 高 | 中（Python开销） |
-
----
-
-## 🐛 调试技巧
-
-### 查看行为树日志
-```bash
-# 行为树会输出详细的状态转换日志
-ros2 launch chery_paint_bring_up paint.launch.py
-```
-
-### 检查MoveIt连接
-```bash
-# 确认 move_action 服务可用
-ros2 action list | grep move_action
-```
-
-### 监控任务状态
-```bash
-ros2 topic echo /paint_status
-```
-
----
-
-## 📝 开发说明
-
-### 添加新行为
-
-1. 在 `bt_tasks.py` 中创建新的 `py_trees.behaviour.Behaviour` 子类
-2. 实现 `setup()`, `initialise()`, `update()`, `terminate()` 方法
-3. 在 `paint_node.py` 的任务树中使用新行为
-
-### 修改任务流程
-
-编辑 `paint_node.py` 中的 `_create_paint_task()` 方法，调整行为树结构。
+- **邮箱**: xuhongwei@example.com
+- **项目路径**: `/home/xuhongwei/AUBO_i10/src/chery_paint`
 
 ---
 
 ## 📄 许可证
 
-Apache-2.0
-
----
-
-**最后更新**: 2026年1月22日  
-**版本**: v1.0.0  
-**维护者**: xuhongwei
+Apache-2.0 License

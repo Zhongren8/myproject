@@ -25,6 +25,7 @@ setup(
     entry_points={
         "console_scripts": [
             "paint_node = chery_paint_ros2.scripts.paint_node:main",
+            "pytrees_node = chery_paint_ros2.scripts.pytrees_node:main",
         ],
     },
 )
