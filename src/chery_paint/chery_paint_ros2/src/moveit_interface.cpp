@@ -5,375 +5,370 @@
 
 #include "chery_paint_ros2/moveit_interface.hpp"
 
-namespace chery_paint_ros2
+MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string &group_name)
+    : node_(node), group_name_(group_name)
 {
+    // 初始化 MoveGroupInterface
+    move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node_, group_name_);
 
-    MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string &group_name)
-        : node_(node), group_name_(group_name)
+    RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
+
+    // 获取当前障碍物
+    auto known_objects = planning_scene_interface_.getKnownObjectNames();
+    RCLCPP_INFO(node_->get_logger(), "检测到 %zu 个障碍物", known_objects.size());
+}
+
+bool MoveItInterface::moveToJointPosition(
+    const std::vector<double> &joint_positions,
+    double velocity_scale,
+    double acceleration_scale)
+{
+    if (joint_positions.size() != 6)
     {
-        // 初始化 MoveGroupInterface
-        move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node_, group_name_);
-
-        RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
-
-        // 获取当前障碍物
-        auto known_objects = planning_scene_interface_.getKnownObjectNames();
-        RCLCPP_INFO(node_->get_logger(), "检测到 %zu 个障碍物", known_objects.size());
+        RCLCPP_ERROR(node_->get_logger(), "关节位置数量错误: 期望6个，实际%zu个", joint_positions.size());
+        return false;
     }
 
-    bool MoveItInterface::moveToJointPosition(
-        const std::vector<double> &joint_positions,
-        double velocity_scale,
-        double acceleration_scale)
+    // 设置速度和加速度缩放因子
+    move_group_->setMaxVelocityScalingFactor(velocity_scale);
+    move_group_->setMaxAccelerationScalingFactor(acceleration_scale);
+
+    // 设置目标关节位置
+    move_group_->setJointValueTarget(joint_positions);
+
+    // 执行运动
+    auto result = move_group_->move();
+
+    if (result == moveit::core::MoveItErrorCode::SUCCESS)
     {
-        if (joint_positions.size() != 6)
-        {
-            RCLCPP_ERROR(node_->get_logger(), "关节位置数量错误: 期望6个，实际%zu个", joint_positions.size());
-            return false;
-        }
+        RCLCPP_INFO(node_->get_logger(), "✓ 关节运动执行成功");
+        return true;
+    }
+    else
+    {
+        RCLCPP_ERROR(node_->get_logger(), "✗ 关节运动执行失败，错误码: %d", result.val);
+        return false;
+    }
+}
 
-        // 设置速度和加速度缩放因子
-        move_group_->setMaxVelocityScalingFactor(velocity_scale);
-        move_group_->setMaxAccelerationScalingFactor(acceleration_scale);
-
-        // 设置目标关节位置
-        move_group_->setJointValueTarget(joint_positions);
-
-        // 执行运动
-        auto result = move_group_->move();
-
-        if (result == moveit::core::MoveItErrorCode::SUCCESS)
-        {
-            RCLCPP_INFO(node_->get_logger(), "✓ 关节运动执行成功");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(node_->get_logger(), "✗ 关节运动执行失败，错误码: %d", result.val);
-            return false;
-        }
+bool MoveItInterface::executeCartesianPath(
+    const std::vector<geometry_msgs::msg::Pose> &waypoints,
+    double cartesian_speed,
+    bool enable_velocity_modulation,
+    int smooth_window)
+{
+    if (waypoints.empty())
+    {
+        RCLCPP_ERROR(node_->get_logger(), "轨迹点为空");
+        return false;
     }
 
-    bool MoveItInterface::executeCartesianPath(
-        const std::vector<geometry_msgs::msg::Pose> &waypoints,
-        double cartesian_speed,
-        bool enable_velocity_modulation,
-        int smooth_window)
+    RCLCPP_INFO(node_->get_logger(), "开始执行笛卡尔轨迹（%zu个点，速度: %.3fm/s）",
+                waypoints.size(), cartesian_speed);
+
+    moveit_msgs::msg::RobotTrajectory trajectory;
+    bool plan_success = false;
+
+    if (enable_velocity_modulation)
     {
-        if (waypoints.empty())
-        {
-            RCLCPP_ERROR(node_->get_logger(), "轨迹点为空");
-            return false;
-        }
-
-        RCLCPP_INFO(node_->get_logger(), "开始执行笛卡尔轨迹（%zu个点，速度: %.3fm/s）",
-                    waypoints.size(), cartesian_speed);
-
-        moveit_msgs::msg::RobotTrajectory trajectory;
-        bool plan_success = false;
-
-        if (enable_velocity_modulation)
-        {
-            plan_success = planCartesianTrajectoryWithVelocityModulation(
-                waypoints, cartesian_speed, trajectory, smooth_window);
-        }
-        else
-        {
-            // 简单笛卡尔规划
-            move_group_->setStartStateToCurrentState();
-            double fraction = move_group_->computeCartesianPath(
-                waypoints, 0.01, 0.0, trajectory, true);
-
-            RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-            plan_success = (fraction >= 0.9);
-        }
-
-        if (!plan_success)
-        {
-            RCLCPP_ERROR(node_->get_logger(), "笛卡尔轨迹规划失败");
-            return false;
-        }
-
-        // 执行轨迹
-        moveit::planning_interface::MoveGroupInterface::Plan cart_plan;
-        cart_plan.trajectory_ = trajectory;
-
-        RCLCPP_INFO(node_->get_logger(), "开始执行轨迹...");
-        auto result = move_group_->execute(cart_plan);
-
-        if (result == moveit::core::MoveItErrorCode::SUCCESS)
-        {
-            RCLCPP_INFO(node_->get_logger(), "✓ 笛卡尔轨迹执行成功");
-            return true;
-        }
-        else
-        {
-            RCLCPP_ERROR(node_->get_logger(), "✗ 笛卡尔轨迹执行失败，错误码: %d", result.val);
-            return false;
-        }
+        plan_success = planCartesianTrajectoryWithVelocityModulation(
+            waypoints, cartesian_speed, trajectory, smooth_window);
     }
-
-    bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
-        const std::vector<geometry_msgs::msg::Pose> &waypoints,
-        double desired_cart_vel,
-        moveit_msgs::msg::RobotTrajectory &trajectory,
-        int smooth_window)
+    else
     {
-        RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
-                    waypoints.size(), desired_cart_vel);
-
+        // 简单笛卡尔规划
         move_group_->setStartStateToCurrentState();
-
         double fraction = move_group_->computeCartesianPath(
             waypoints, 0.01, 0.0, trajectory, true);
 
         RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-
-        if (fraction < 0.9)
-        {
-            RCLCPP_ERROR(node_->get_logger(), "规划失败，完成度不足90%%");
-            return false;
-        }
-
-        // 转换为 RobotTrajectory 格式
-        robot_trajectory::RobotTrajectory rt(move_group_->getRobotModel(), group_name_);
-        rt.setRobotTrajectoryMsg(*move_group_->getCurrentState(), trajectory);
-
-        // ============ 恒定笛卡尔速度时间分配 ============
-        std::vector<double> cumulative_dist;
-        cumulative_dist.push_back(0.0);
-
-        for (size_t i = 1; i < rt.getWayPointCount(); i++)
-        {
-            const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
-            const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
-
-            double pos_dist = (curr_pose.translation() - prev_pose.translation()).norm();
-
-            Eigen::Matrix3d rot_diff = prev_pose.rotation().transpose() * curr_pose.rotation();
-            Eigen::AngleAxisd angle_axis(rot_diff);
-            double rot_dist = angle_axis.angle() * 0.05;
-
-            double segment_dist = pos_dist + rot_dist;
-            cumulative_dist.push_back(cumulative_dist.back() + segment_dist);
-        }
-
-        double total_dist = cumulative_dist.back();
-        double total_time = total_dist / desired_cart_vel;
-
-        RCLCPP_INFO(node_->get_logger(), "笛卡尔总距离: %.3fm", total_dist);
-
-        // 计算曲率
-        std::vector<double> curvature;
-        curvature.push_back(0.0);
-
-        for (size_t i = 1; i < rt.getWayPointCount() - 1; i++)
-        {
-            const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
-            const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
-            const Eigen::Isometry3d &next_pose = rt.getWayPoint(i + 1).getGlobalLinkTransform("wrist3_Link");
-
-            Eigen::Vector3d dir1 = (curr_pose.translation() - prev_pose.translation()).normalized();
-            Eigen::Vector3d dir2 = (next_pose.translation() - curr_pose.translation()).normalized();
-
-            double dot_product = dir1.dot(dir2);
-            dot_product = std::max(-1.0, std::min(1.0, dot_product));
-            double angle = std::acos(dot_product);
-
-            curvature.push_back(angle);
-        }
-        curvature.push_back(0.0);
-
-        // 计算目标速度
-        std::vector<double> target_velocities;
-        for (size_t i = 0; i < rt.getWayPointCount(); i++)
-        {
-            double angle = curvature[i];
-            double vel_factor = 1.0 - std::pow(angle / M_PI, 0.6);
-            vel_factor = std::max(0.0, vel_factor);
-            target_velocities.push_back(desired_cart_vel * vel_factor);
-        }
-
-        // 平滑速度
-        std::vector<double> smoothed_velocities = target_velocities;
-        for (size_t i = static_cast<size_t>(smooth_window); i < rt.getWayPointCount() - static_cast<size_t>(smooth_window); i++)
-        {
-            double sum = 0.0;
-            double weight_sum = 0.0;
-            for (int j = -smooth_window; j <= smooth_window; j++)
-            {
-                double weight = std::exp(-0.05 * j * j / (smooth_window * smooth_window));
-                sum += target_velocities[i + j] * weight;
-                weight_sum += weight;
-            }
-            smoothed_velocities[i] = sum / weight_sum;
-        }
-
-        // 计算时间戳
-        std::vector<double> time_stamps;
-        time_stamps.push_back(0.0);
-
-        for (size_t i = 1; i < rt.getWayPointCount(); i++)
-        {
-            double segment_dist = cumulative_dist[i] - cumulative_dist[i - 1];
-            double avg_vel = (smoothed_velocities[i - 1] + smoothed_velocities[i]) / 2.0;
-            double min_safe_vel = 0.001;
-            avg_vel = std::max(min_safe_vel, avg_vel);
-
-            double segment_time = segment_dist / avg_vel;
-            time_stamps.push_back(time_stamps.back() + segment_time);
-            rt.setWayPointDurationFromPrevious(i, segment_time);
-        }
-
-        // 统计
-        double max_vel = *std::max_element(smoothed_velocities.begin(), smoothed_velocities.end());
-        double min_vel = *std::min_element(smoothed_velocities.begin(), smoothed_velocities.end());
-        double avg_vel = std::accumulate(smoothed_velocities.begin(), smoothed_velocities.end(), 0.0) / smoothed_velocities.size();
-
-        int significant_turns = 0;
-        for (double angle : curvature)
-        {
-            if (angle > 15.0 * M_PI / 180.0)
-            {
-                significant_turns++;
-            }
-        }
-
-        RCLCPP_INFO(node_->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.4fm/s",
-                    avg_vel, max_vel, min_vel);
-        RCLCPP_INFO(node_->get_logger(), "总时长: %.2f秒，转弯数: %d", time_stamps.back(), significant_turns);
-
-        // 重新计算关节速度和加速度
-        const moveit::core::JointModelGroup *jmg = rt.getGroup();
-        size_t joint_count = jmg->getVariableCount();
-
-        for (size_t i = 0; i < rt.getWayPointCount(); i++)
-        {
-            moveit::core::RobotStatePtr state = rt.getWayPointPtr(i);
-
-            if (i == 0 || i == rt.getWayPointCount() - 1)
-            {
-                std::vector<double> zero_vel(joint_count, 0.0);
-                state->setVariableVelocities(jmg->getVariableNames(), zero_vel);
-                state->setVariableAccelerations(jmg->getVariableNames(), zero_vel);
-            }
-            else
-            {
-                moveit::core::RobotStatePtr prev_state = rt.getWayPointPtr(i - 1);
-                moveit::core::RobotStatePtr next_state = rt.getWayPointPtr(i + 1);
-
-                double dt_prev = rt.getWayPointDurationFromPrevious(i);
-                double dt_next = rt.getWayPointDurationFromPrevious(i + 1);
-                double dt_total = dt_prev + dt_next;
-
-                std::vector<double> velocities(joint_count);
-                std::vector<double> accelerations(joint_count);
-
-                for (size_t j = 0; j < joint_count; j++)
-                {
-                    const std::string &joint_name = jmg->getVariableNames()[j];
-
-                    double pos_prev = prev_state->getVariablePosition(joint_name);
-                    double pos_curr = state->getVariablePosition(joint_name);
-                    double pos_next = next_state->getVariablePosition(joint_name);
-
-                    velocities[j] = (pos_next - pos_prev) / dt_total;
-
-                    double vel_prev = (pos_curr - pos_prev) / dt_prev;
-                    double vel_next = (pos_next - pos_curr) / dt_next;
-                    double dt_avg = (dt_prev + dt_next) / 2.0;
-                    double raw_accel = (vel_next - vel_prev) / dt_avg;
-
-                    const double max_accel = 0.1;
-                    accelerations[j] = std::max(-max_accel, std::min(max_accel, raw_accel));
-                }
-
-                state->setVariableVelocities(jmg->getVariableNames(), velocities);
-                state->setVariableAccelerations(jmg->getVariableNames(), accelerations);
-            }
-        }
-
-        RCLCPP_INFO(node_->get_logger(), "✓ 平滑变速轨迹规划完成，时长: %.2f秒", rt.getDuration());
-
-        rt.getRobotTrajectoryMsg(trajectory);
-        return true;
+        plan_success = (fraction >= 0.9);
     }
 
-    std::vector<geometry_msgs::msg::Pose> MoveItInterface::loadTrajectoryFromCSV(const std::string &csv_path)
+    if (!plan_success)
     {
-        std::vector<geometry_msgs::msg::Pose> poses;
-        std::ifstream file(csv_path);
+        RCLCPP_ERROR(node_->get_logger(), "笛卡尔轨迹规划失败");
+        return false;
+    }
 
-        if (!file.is_open())
+    // 执行轨迹
+    moveit::planning_interface::MoveGroupInterface::Plan cart_plan;
+    cart_plan.trajectory_ = trajectory;
+
+    RCLCPP_INFO(node_->get_logger(), "开始执行轨迹...");
+    auto result = move_group_->execute(cart_plan);
+
+    if (result == moveit::core::MoveItErrorCode::SUCCESS)
+    {
+        RCLCPP_INFO(node_->get_logger(), "✓ 笛卡尔轨迹执行成功");
+        return true;
+    }
+    else
+    {
+        RCLCPP_ERROR(node_->get_logger(), "✗ 笛卡尔轨迹执行失败，错误码: %d", result.val);
+        return false;
+    }
+}
+
+bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
+    const std::vector<geometry_msgs::msg::Pose> &waypoints,
+    double desired_cart_vel,
+    moveit_msgs::msg::RobotTrajectory &trajectory,
+    int smooth_window)
+{
+    RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
+                waypoints.size(), desired_cart_vel);
+
+    move_group_->setStartStateToCurrentState();
+
+    double fraction = move_group_->computeCartesianPath(
+        waypoints, 0.01, 0.0, trajectory, true);
+
+    RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
+
+    if (fraction < 0.9)
+    {
+        RCLCPP_ERROR(node_->get_logger(), "规划失败，完成度不足90%%");
+        return false;
+    }
+
+    // 转换为 RobotTrajectory 格式
+    robot_trajectory::RobotTrajectory rt(move_group_->getRobotModel(), group_name_);
+    rt.setRobotTrajectoryMsg(*move_group_->getCurrentState(), trajectory);
+
+    // ============ 恒定笛卡尔速度时间分配 ============
+    std::vector<double> cumulative_dist;
+    cumulative_dist.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+
+        double pos_dist = (curr_pose.translation() - prev_pose.translation()).norm();
+
+        Eigen::Matrix3d rot_diff = prev_pose.rotation().transpose() * curr_pose.rotation();
+        Eigen::AngleAxisd angle_axis(rot_diff);
+        double rot_dist = angle_axis.angle() * 0.05;
+
+        double segment_dist = pos_dist + rot_dist;
+        cumulative_dist.push_back(cumulative_dist.back() + segment_dist);
+    }
+
+    double total_dist = cumulative_dist.back();
+    double total_time = total_dist / desired_cart_vel;
+
+    RCLCPP_INFO(node_->get_logger(), "笛卡尔总距离: %.3fm", total_dist);
+
+    // 计算曲率
+    std::vector<double> curvature;
+    curvature.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount() - 1; i++)
+    {
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &next_pose = rt.getWayPoint(i + 1).getGlobalLinkTransform("wrist3_Link");
+
+        Eigen::Vector3d dir1 = (curr_pose.translation() - prev_pose.translation()).normalized();
+        Eigen::Vector3d dir2 = (next_pose.translation() - curr_pose.translation()).normalized();
+
+        double dot_product = dir1.dot(dir2);
+        dot_product = std::max(-1.0, std::min(1.0, dot_product));
+        double angle = std::acos(dot_product);
+
+        curvature.push_back(angle);
+    }
+    curvature.push_back(0.0);
+
+    // 计算目标速度
+    std::vector<double> target_velocities;
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        double angle = curvature[i];
+        double vel_factor = 1.0 - std::pow(angle / M_PI, 0.6);
+        vel_factor = std::max(0.0, vel_factor);
+        target_velocities.push_back(desired_cart_vel * vel_factor);
+    }
+
+    // 平滑速度
+    std::vector<double> smoothed_velocities = target_velocities;
+    for (size_t i = static_cast<size_t>(smooth_window); i < rt.getWayPointCount() - static_cast<size_t>(smooth_window); i++)
+    {
+        double sum = 0.0;
+        double weight_sum = 0.0;
+        for (int j = -smooth_window; j <= smooth_window; j++)
         {
-            RCLCPP_ERROR(node_->get_logger(), "无法打开CSV文件: %s", csv_path.c_str());
-            return poses;
+            double weight = std::exp(-0.05 * j * j / (smooth_window * smooth_window));
+            sum += target_velocities[i + j] * weight;
+            weight_sum += weight;
         }
+        smoothed_velocities[i] = sum / weight_sum;
+    }
 
-        std::string line;
-        int line_count = 0;
-        while (std::getline(file, line))
+    // 计算时间戳
+    std::vector<double> time_stamps;
+    time_stamps.push_back(0.0);
+
+    for (size_t i = 1; i < rt.getWayPointCount(); i++)
+    {
+        double segment_dist = cumulative_dist[i] - cumulative_dist[i - 1];
+        double avg_vel = (smoothed_velocities[i - 1] + smoothed_velocities[i]) / 2.0;
+        double min_safe_vel = 0.001;
+        avg_vel = std::max(min_safe_vel, avg_vel);
+
+        double segment_time = segment_dist / avg_vel;
+        time_stamps.push_back(time_stamps.back() + segment_time);
+        rt.setWayPointDurationFromPrevious(i, segment_time);
+    }
+
+    // 统计
+    double max_vel = *std::max_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double min_vel = *std::min_element(smoothed_velocities.begin(), smoothed_velocities.end());
+    double avg_vel = std::accumulate(smoothed_velocities.begin(), smoothed_velocities.end(), 0.0) / smoothed_velocities.size();
+
+    int significant_turns = 0;
+    for (double angle : curvature)
+    {
+        if (angle > 15.0 * M_PI / 180.0)
         {
-            line_count++;
-            std::stringstream ss(line);
-            std::string item;
-            std::vector<double> values;
-
-            while (std::getline(ss, item, ','))
-            {
-                try
-                {
-                    values.push_back(std::stod(item));
-                }
-                catch (const std::exception &e)
-                {
-                    RCLCPP_WARN(node_->get_logger(), "第%d行解析错误: %s", line_count, e.what());
-                    break;
-                }
-            }
-
-            if (values.size() >= 6)
-            {
-                geometry_msgs::msg::Pose pose;
-                pose.position.x = values[0] / 1000.0;
-                pose.position.y = values[1] / 1000.0;
-                pose.position.z = values[2] / 1000.0;
-
-                tf2::Quaternion q;
-                q.setRPY(values[3], values[4], values[5]);
-                pose.orientation = tf2::toMsg(q);
-
-                poses.push_back(pose);
-            }
-            else if (values.size() >= 3)
-            {
-                geometry_msgs::msg::Pose pose;
-                pose.position.x = values[0] / 1000.0;
-                pose.position.y = values[1] / 1000.0;
-                pose.position.z = values[2] / 1000.0;
-
-                tf2::Quaternion q;
-                q.setRPY(M_PI, 0.0, 0.0);
-                pose.orientation = tf2::toMsg(q);
-
-                poses.push_back(pose);
-                RCLCPP_WARN(node_->get_logger(), "第%d行缺少RPY数据，使用默认姿态", line_count);
-            }
+            significant_turns++;
         }
-        file.close();
+    }
 
-        RCLCPP_INFO(node_->get_logger(), "✓ 成功从 CSV 加载 %zu 个轨迹点", poses.size());
+    RCLCPP_INFO(node_->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.4fm/s",
+                avg_vel, max_vel, min_vel);
+    RCLCPP_INFO(node_->get_logger(), "总时长: %.2f秒，转弯数: %d", time_stamps.back(), significant_turns);
+
+    // 重新计算关节速度和加速度
+    const moveit::core::JointModelGroup *jmg = rt.getGroup();
+    size_t joint_count = jmg->getVariableCount();
+
+    for (size_t i = 0; i < rt.getWayPointCount(); i++)
+    {
+        moveit::core::RobotStatePtr state = rt.getWayPointPtr(i);
+
+        if (i == 0 || i == rt.getWayPointCount() - 1)
+        {
+            std::vector<double> zero_vel(joint_count, 0.0);
+            state->setVariableVelocities(jmg->getVariableNames(), zero_vel);
+            state->setVariableAccelerations(jmg->getVariableNames(), zero_vel);
+        }
+        else
+        {
+            moveit::core::RobotStatePtr prev_state = rt.getWayPointPtr(i - 1);
+            moveit::core::RobotStatePtr next_state = rt.getWayPointPtr(i + 1);
+
+            double dt_prev = rt.getWayPointDurationFromPrevious(i);
+            double dt_next = rt.getWayPointDurationFromPrevious(i + 1);
+            double dt_total = dt_prev + dt_next;
+
+            std::vector<double> velocities(joint_count);
+            std::vector<double> accelerations(joint_count);
+
+            for (size_t j = 0; j < joint_count; j++)
+            {
+                const std::string &joint_name = jmg->getVariableNames()[j];
+
+                double pos_prev = prev_state->getVariablePosition(joint_name);
+                double pos_curr = state->getVariablePosition(joint_name);
+                double pos_next = next_state->getVariablePosition(joint_name);
+
+                velocities[j] = (pos_next - pos_prev) / dt_total;
+
+                double vel_prev = (pos_curr - pos_prev) / dt_prev;
+                double vel_next = (pos_next - pos_curr) / dt_next;
+                double dt_avg = (dt_prev + dt_next) / 2.0;
+                double raw_accel = (vel_next - vel_prev) / dt_avg;
+
+                const double max_accel = 0.1;
+                accelerations[j] = std::max(-max_accel, std::min(max_accel, raw_accel));
+            }
+
+            state->setVariableVelocities(jmg->getVariableNames(), velocities);
+            state->setVariableAccelerations(jmg->getVariableNames(), accelerations);
+        }
+    }
+
+    RCLCPP_INFO(node_->get_logger(), "✓ 平滑变速轨迹规划完成，时长: %.2f秒", rt.getDuration());
+
+    rt.getRobotTrajectoryMsg(trajectory);
+    return true;
+}
+
+std::vector<geometry_msgs::msg::Pose> MoveItInterface::loadTrajectoryFromCSV(const std::string &csv_path)
+{
+    std::vector<geometry_msgs::msg::Pose> poses;
+    std::ifstream file(csv_path);
+
+    if (!file.is_open())
+    {
+        RCLCPP_ERROR(node_->get_logger(), "无法打开CSV文件: %s", csv_path.c_str());
         return poses;
     }
 
-    geometry_msgs::msg::Pose MoveItInterface::getCurrentPose()
+    std::string line;
+    int line_count = 0;
+    while (std::getline(file, line))
     {
-        return move_group_->getCurrentPose().pose;
-    }
+        line_count++;
+        std::stringstream ss(line);
+        std::string item;
+        std::vector<double> values;
 
-    void MoveItInterface::updateCurrentState()
-    {
-        move_group_->setStartStateToCurrentState();
-    }
+        while (std::getline(ss, item, ','))
+        {
+            try
+            {
+                values.push_back(std::stod(item));
+            }
+            catch (const std::exception &e)
+            {
+                RCLCPP_WARN(node_->get_logger(), "第%d行解析错误: %s", line_count, e.what());
+                break;
+            }
+        }
 
-} // namespace chery_paint_ros2
+        if (values.size() >= 6)
+        {
+            geometry_msgs::msg::Pose pose;
+            pose.position.x = values[0] / 1000.0;
+            pose.position.y = values[1] / 1000.0;
+            pose.position.z = values[2] / 1000.0;
+
+            tf2::Quaternion q;
+            q.setRPY(values[3], values[4], values[5]);
+            pose.orientation = tf2::toMsg(q);
+
+            poses.push_back(pose);
+        }
+        else if (values.size() >= 3)
+        {
+            geometry_msgs::msg::Pose pose;
+            pose.position.x = values[0] / 1000.0;
+            pose.position.y = values[1] / 1000.0;
+            pose.position.z = values[2] / 1000.0;
+
+            tf2::Quaternion q;
+            q.setRPY(M_PI, 0.0, 0.0);
+            pose.orientation = tf2::toMsg(q);
+
+            poses.push_back(pose);
+            RCLCPP_WARN(node_->get_logger(), "第%d行缺少RPY数据，使用默认姿态", line_count);
+        }
+    }
+    file.close();
+
+    RCLCPP_INFO(node_->get_logger(), "✓ 成功从 CSV 加载 %zu 个轨迹点", poses.size());
+    return poses;
+}
+
+geometry_msgs::msg::Pose MoveItInterface::getCurrentPose()
+{
+    return move_group_->getCurrentPose().pose;
+}
+
+void MoveItInterface::updateCurrentState()
+{
+    move_group_->setStartStateToCurrentState();
+}
