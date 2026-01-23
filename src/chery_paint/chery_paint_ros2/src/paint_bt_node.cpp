@@ -150,56 +150,31 @@ private:
     void declareParameters()
     {
         // 轨迹配置
-        declare_parameter("trajectory.csv_file",
+        declare_parameter("trajectory_file_path",
                           "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv");
-        declare_parameter("trajectory.csv_file_mirror",
-                          "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv");
-        declare_parameter("trajectory.cartesian_speed", 0.05);
-        declare_parameter("trajectory.use_mirror", false);
-        declare_parameter("trajectory.enable_velocity_modulation", true);
-        declare_parameter("trajectory.smooth_window", 40);
     }
 
     void loadConfig()
     {
-        csv_file_ = get_parameter("trajectory.csv_file").as_string();
-        csv_file_mirror_ = get_parameter("trajectory.csv_file_mirror").as_string();
-        cartesian_speed_ = get_parameter("trajectory.cartesian_speed").as_double();
-        use_mirror_ = get_parameter("trajectory.use_mirror").as_bool();
-        enable_velocity_modulation_ = get_parameter("trajectory.enable_velocity_modulation").as_bool();
-        smooth_window_ = get_parameter("trajectory.smooth_window").as_int();
+        trajectory_file_path_ = get_parameter("trajectory_file_path").as_string();
 
         RCLCPP_INFO(get_logger(), "配置参数:");
-        RCLCPP_INFO(get_logger(), "  轨迹文件: %s", csv_file_.c_str());
-        RCLCPP_INFO(get_logger(), "  镜像轨迹: %s", csv_file_mirror_.c_str());
-        RCLCPP_INFO(get_logger(), "  笛卡尔速度: %.3f m/s", cartesian_speed_);
-        RCLCPP_INFO(get_logger(), "  使用镜像: %s", use_mirror_ ? "是" : "否");
-        RCLCPP_INFO(get_logger(), "  速度调制: %s", enable_velocity_modulation_ ? "启用" : "禁用");
-        RCLCPP_INFO(get_logger(), "  平滑窗口: %d", smooth_window_);
+        RCLCPP_INFO(get_logger(), "  轨迹文件: %s", trajectory_file_path_.c_str());
     }
 
     void createBehaviorTreeXML()
     {
-        // 确定使用的轨迹文件
-        std::string trajectory_file = use_mirror_ ? csv_file_mirror_ : csv_file_;
-
         // 喷漆任务树
+        // 止于查看此@@@@@@@@@@@@@@@@@@@@@
         std::string paint_tree_xml = R"(
         <root BTCPP_format="4">
             <BehaviorTree ID="PaintTask">
                 <Sequence>
                     <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
                     <Delay delay_seconds="1.0"/>
-                    <ExecutePaintTrajectory 
-                        csv_file=")" +
-                                     trajectory_file +
-                                     R"(" 
-                        cartesian_speed=")" +
-                                     std::to_string(cartesian_speed_) + R"("
-                        enable_velocity_modulation=")" +
-                                     (enable_velocity_modulation_ ? "true" : "false") + R"("
-                        smooth_window=")" +
-                                     std::to_string(smooth_window_) + R"("/>
+                    <ExecutePaintTrajectory csv_file=")" +
+                                     trajectory_file_path_ +
+                                     R"("/>
                     <Delay delay_seconds="1.0"/>
                     <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
                 </Sequence>
@@ -352,12 +327,7 @@ private:
     int paint_count_;
 
     // 配置
-    std::string csv_file_;
-    std::string csv_file_mirror_;
-    double cartesian_speed_;
-    bool use_mirror_;
-    bool enable_velocity_modulation_;
-    int smooth_window_;
+    std::string trajectory_file_path_;
 };
 
 int main(int argc, char **argv)

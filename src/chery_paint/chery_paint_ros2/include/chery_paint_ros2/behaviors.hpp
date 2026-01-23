@@ -89,9 +89,6 @@ public:
 
 private:
     std::string csv_file_;
-    double cartesian_speed_;
-    bool enable_velocity_modulation_;
-    int smooth_window_;
     std::vector<geometry_msgs::msg::Pose> waypoints_;
     bool execution_started_;
     std::future<bool> execution_future_;

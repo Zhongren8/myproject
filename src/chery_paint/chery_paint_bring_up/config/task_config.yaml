@@ -18,3 +18,5 @@
     joint_positions:
       pre_paint: [0.0, 22.0, 143.0, 35.0, 90.0, 0.0]
       home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
+
+    trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"

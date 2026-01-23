@@ -6,7 +6,7 @@
 #include "chery_paint_ros2/behaviors.hpp"
 
 ExecutePaintTrajectory::ExecutePaintTrajectory(const std::string &name, const BT::NodeConfig &config)
-    : BT::StatefulActionNode(name, config), cartesian_speed_(0.05), enable_velocity_modulation_(true), smooth_window_(40), execution_started_(false)
+    : BT::StatefulActionNode(name, config), execution_started_(false)
 {
 }
 
@@ -14,9 +14,6 @@ BT::PortsList ExecutePaintTrajectory::providedPorts()
 {
     return {
         BT::InputPort<std::string>("csv_file", "CSV轨迹文件路径"),
-        BT::InputPort<double>("cartesian_speed", 0.05, "笛卡尔速度 (m/s)"),
-        BT::InputPort<bool>("enable_velocity_modulation", true, "是否启用速度调制"),
-        BT::InputPort<int>("smooth_window", 40, "平滑窗口大小"),
     };
 }
 
@@ -29,9 +26,6 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         throw BT::RuntimeError("ExecutePaintTrajectory: 缺少必需参数 'csv_file'");
     }
     csv_file_ = csv_file.value();
-    cartesian_speed_ = getInput<double>("cartesian_speed").value_or(0.05);
-    enable_velocity_modulation_ = getInput<bool>("enable_velocity_modulation").value_or(true);
-    smooth_window_ = getInput<int>("smooth_window").value_or(40);
 
     // 从黑板获取接口
     auto moveit_interface = config().blackboard->get<MoveItInterface::Ptr>("moveit_interface");
@@ -43,10 +37,6 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     }
 
     RCLCPP_INFO(node->get_logger(), "[%s] 加载轨迹文件: %s", name().c_str(), csv_file_.c_str());
-    RCLCPP_INFO(node->get_logger(), "[%s] 速度: %.3fm/s, 速度调制: %s, 平滑窗口: %d",
-                name().c_str(), cartesian_speed_,
-                enable_velocity_modulation_ ? "启用" : "禁用",
-                smooth_window_);
 
     // 加载轨迹
     waypoints_ = moveit_interface->loadTrajectoryFromCSV(csv_file_);
@@ -69,9 +59,9 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
                                    {
                                        return moveit_interface->executeCartesianPath(
                                            waypoints_,
-                                           cartesian_speed_,
-                                           enable_velocity_modulation_,
-                                           smooth_window_);
+                                           0.05, // cartesian_speed
+                                           true, // enable_velocity_modulation
+                                           40);  // smooth_window
                                    });
 
     return BT::NodeStatus::RUNNING;
@@ -79,7 +69,6 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
 
 BT::NodeStatus ExecutePaintTrajectory::onRunning()
 {
-    if (!execution_started_)
     {
         return BT::NodeStatus::FAILURE;
     }
