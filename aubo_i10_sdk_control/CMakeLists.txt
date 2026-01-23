@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.5)
-project(joint_precision_test)
+project(joint_step_test)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 14)
@@ -19,12 +19,12 @@ link_directories(
 )
 
 # 添加可执行文件
-add_executable(joint_precision_test 
-    joint_precision_test.cpp
+add_executable(joint_step_test 
+    step_test/joint_step_test.cpp
 )
 
 # 链接库
-target_link_libraries(joint_precision_test
+target_link_libraries(joint_step_test
     aubo_sdk
     pthread
 )
@@ -33,7 +33,7 @@ target_link_libraries(joint_precision_test
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 # 安装规则
-install(TARGETS joint_precision_test
+install(TARGETS joint_step_test
     RUNTIME DESTINATION bin
 )
 
