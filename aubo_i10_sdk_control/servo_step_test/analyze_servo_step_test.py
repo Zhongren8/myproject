@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-机械臂关节阶跃响应测试数据分析与可视化脚本
+伺服阶跃响应测试数据分析与可视化脚本
 分析指标：上升时间、稳定时间、超调量、稳态误差
 """
 
@@ -16,6 +16,7 @@ import os
 plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'sans-serif']
 plt.rcParams['axes.unicode_minus'] = False
 
+
 def load_data(csv_file):
     """加载CSV数据文件"""
     try:
@@ -27,6 +28,7 @@ def load_data(csv_file):
         print(f"错误：无法加载文件 {csv_file}")
         print(f"详细信息: {e}")
         return None
+
 
 def analyze_step_response(data):
     """分析阶跃响应特性"""
@@ -47,8 +49,12 @@ def analyze_step_response(data):
     threshold_10 = initial_value + 0.1 * step_size
     threshold_90 = initial_value + 0.9 * step_size
     
-    idx_10 = np.where(actual >= threshold_10)[0]
-    idx_90 = np.where(actual >= threshold_90)[0]
+    if step_size > 0:
+        idx_10 = np.where(actual >= threshold_10)[0]
+        idx_90 = np.where(actual >= threshold_90)[0]
+    else:
+        idx_10 = np.where(actual <= threshold_10)[0]
+        idx_90 = np.where(actual <= threshold_90)[0]
     
     rise_time = 0.0
     if len(idx_10) > 0 and len(idx_90) > 0:
@@ -58,7 +64,6 @@ def analyze_step_response(data):
     
     # 2. 稳定时间（进入±2%误差带并保持）
     tolerance = 0.02 * abs(step_size)
-    settling_threshold = abs(target_value)
     
     settling_time = timestamp[-1]  # 默认为最后时刻
     for i in range(len(actual) - 1, -1, -1):
@@ -101,10 +106,10 @@ def analyze_step_response(data):
         'RMSE (度)': np.sqrt((error**2).mean())
     }
     
-    print(f"\n========== 阶跃响应分析结果 ==========")
+    print(f"\n========== 伺服阶跃响应分析结果 ==========")
     for key, value in stats.items():
         print(f"{key}: {value:.4f}")
-    print("=" * 60)
+    print("=" * 50)
     
     return {
         'timestamp': timestamp,
@@ -119,6 +124,7 @@ def analyze_step_response(data):
         'settling_time': settling_time,
         'tolerance': tolerance
     }
+
 
 def plot_step_response(analysis_data, output_file=None):
     """绘制阶跃响应分析图表"""
@@ -150,7 +156,7 @@ def plot_step_response(analysis_data, output_file=None):
     
     ax1.set_xlabel('Time (s)', fontsize=12)
     ax1.set_ylabel('Joint Position (deg)', fontsize=12)
-    ax1.set_title('Step Response - Position vs Time', fontsize=14, fontweight='bold')
+    ax1.set_title('Servo Step Response - Position vs Time', fontsize=14, fontweight='bold')
     ax1.legend(fontsize=10, loc='best')
     ax1.grid(True, alpha=0.3)
     
@@ -185,14 +191,14 @@ def plot_step_response(analysis_data, output_file=None):
     ax4.axis('off')
     
     summary_text = f"""
-    Performance Metrics Summary
+    Servo Step Response Metrics
     ════════════════════════════════
     
     Step Size:          {stats['阶跃幅值 (度)']:.2f}°
     
-    Rise Time (10%-90%): {stats['上升时间 (秒)']:.3f} s
-    Peak Time:          {stats['峰值时间 (秒)']:.3f} s
-    Settling Time (±2%): {stats['稳定时间 (秒)']:.3f} s
+    Rise Time (10%-90%): {stats['上升时间 (秒)']:.4f} s
+    Peak Time:          {stats['峰值时间 (秒)']:.4f} s
+    Settling Time (±2%): {stats['稳定时间 (秒)']:.4f} s
     
     Overshoot:          {stats['超调量 (度)']:.4f}° ({stats['超调百分比 (%)']:.2f}%)
     
@@ -206,22 +212,20 @@ def plot_step_response(analysis_data, output_file=None):
              verticalalignment='center', bbox=dict(boxstyle='round', 
              facecolor='wheat', alpha=0.3))
     
-    plt.suptitle('Robot Joint Step Response Analysis Report', 
+    plt.suptitle('Robot Joint Servo Step Response Analysis Report', 
                  fontsize=16, fontweight='bold', y=0.98)
     
-    # 先显示图像（阻塞，等待用户关闭窗口）
+    # 先显示图像
     print("\n正在显示图表窗口，请查看分析结果...")
-    print("提示：可以使用鼠标缩放、平移查看图表详情")
-    print("关闭窗口后将继续保存图像文件\n")
     plt.show()
     
-    # 用户关闭窗口后保存图像
+    # 保存图像
     if output_file is None:
-        output_file = 'step_response_analysis.png'
+        output_file = 'servo_step_response_analysis.png'
     
-    # 重新绘制以保存（因为show()之后需要重新绘制）
     fig.savefig(output_file, dpi=300, bbox_inches='tight')
     print(f"图表已保存为: {output_file}")
+
 
 def save_report(analysis_data, output_file):
     """保存分析报告到文本文件"""
@@ -229,7 +233,7 @@ def save_report(analysis_data, output_file):
     
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write("=" * 60 + "\n")
-        f.write("机械臂关节阶跃响应测试报告\n")
+        f.write("机械臂关节伺服阶跃响应测试报告\n")
         f.write("=" * 60 + "\n\n")
         
         f.write("测试参数：\n")
@@ -256,48 +260,50 @@ def save_report(analysis_data, output_file):
     
     print(f"测试报告已保存为: {output_file}")
 
+
 def main():
     if len(sys.argv) < 2:
-        print("用法: python3 analyze_step_test.py <数据目录或CSV文件>")
-        print("示例: python3 analyze_step_test.py data/20260123_103045_joint1/")
-        sys.exit(1)
+        print("用法: python analyze_servo_step_test.py <csv_file或数据目录>")
+        print("示例: python analyze_servo_step_test.py /path/to/data/")
+        return
     
     input_path = sys.argv[1]
     
-    # 确定CSV文件路径
-    if os.path.isdir(input_path):
-        print(f"在目录中查找数据文件: {input_path}")
+    # 判断输入是文件还是目录
+    if os.path.isfile(input_path):
+        csv_file = input_path
+        output_dir = os.path.dirname(csv_file)
+    elif os.path.isdir(input_path):
+        # 查找目录中的CSV文件
         csv_files = [f for f in os.listdir(input_path) if f.endswith('.csv')]
         if not csv_files:
-            print("错误：目录中没有找到CSV文件")
-            sys.exit(1)
+            print(f"错误：目录 {input_path} 中没有CSV文件")
+            return
         csv_file = os.path.join(input_path, csv_files[0])
         output_dir = input_path
     else:
-        csv_file = input_path
-        output_dir = os.path.dirname(csv_file)
-    
-    print(f"从文件名中识别测试信息...")
+        print(f"错误：路径不存在: {input_path}")
+        return
     
     # 加载数据
     data = load_data(csv_file)
     if data is None:
-        sys.exit(1)
+        return
     
-    # 分析阶跃响应
+    # 分析数据
     analysis_data = analyze_step_response(data)
     
-    # 生成图表
-    output_image = os.path.join(output_dir, 'step_response_analysis.png')
-    plot_step_response(analysis_data, output_image)
+    # 生成输出文件名
+    base_name = os.path.splitext(os.path.basename(csv_file))[0]
+    plot_file = os.path.join(output_dir, f"{base_name}_analysis.png")
+    report_file = os.path.join(output_dir, f"{base_name}_report.txt")
+    
+    # 绘制图表
+    plot_step_response(analysis_data, plot_file)
     
     # 保存报告
-    output_report = os.path.join(output_dir, 'step_response_report.txt')
-    save_report(analysis_data, output_report)
-    
-    print(f"\n{'='*60}")
-    print(f"所有分析完成！结果已保存到: {output_dir}")
-    print(f"{'='*60}")
+    save_report(analysis_data, report_file)
+
 
 if __name__ == '__main__':
     main()

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.5)
-project(joint_step_test)
+project(aubo_servo_test)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 14)
@@ -18,35 +18,13 @@ link_directories(
     ${AUBO_SDK_DIR}/lib
 )
 
-# 添加可执行文件
-add_executable(joint_step_test 
-    step_test/joint_step_test.cpp
+# 添加伺服阶跃响应测试可执行文件
+add_executable(servo_step_test 
+    servo_step_test/servo_step_test.cpp
 )
 
 # 链接库
-target_link_libraries(joint_step_test
-    aubo_sdk
-    pthread
-)
-
-# 添加正弦波跟踪测试可执行文件
-add_executable(joint_sine_test 
-    sine_test/joint_sine_test.cpp
-)
-
-# 链接库
-target_link_libraries(joint_sine_test
-    aubo_sdk
-    pthread
-)
-
-# 添加简易关节测试可执行文件
-add_executable(joint_simple_test 
-    simple_test/joint_simple_test.cpp
-)
-
-# 链接库
-target_link_libraries(joint_simple_test
+target_link_libraries(servo_step_test
     aubo_sdk
     pthread
 )
@@ -55,7 +33,7 @@ target_link_libraries(joint_simple_test
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 # 安装规则
-install(TARGETS joint_step_test joint_sine_test joint_simple_test
+install(TARGETS servo_step_test
     RUNTIME DESTINATION bin
 )
 

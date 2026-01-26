@@ -31,15 +31,13 @@ using namespace arcs::aubo_sdk;
 // 测试参数
 struct TestConfig
 {
-    double step_size = 30.0 * (M_PI / 180);      // 位置增量：30度
-    double sample_rate = 100.0;                  // 采样频率：100 Hz
-    int test_joint = 0;                          // 测试关节编号（0表示第一个关节）
-    double speed = 60.0 * (M_PI / 180);          // 运动速度：60度/秒
-    double acceleration = 60.0 * (M_PI / 180);   // 加速度：60度/秒²
-    double hold_time = 0.1;                      // 第一次指令保持时间：0.1秒
-    double stop_window = 0.5;                    // 判定停止的连续静止时间：0.5秒
-    double stop_threshold = 0.05 * (M_PI / 180); // 判定停止的阈值：0.05度
-    double max_wait = 10.0;                      // 最长等待停止时间：10秒
+    double step_size = 10.0 * (M_PI / 180); // 阶跃幅值：10度（伺服模式建议较小幅值）
+    double servo_time = 0.005;              // 伺服周期：5ms（200Hz控制频率）
+    double sample_rate = 500.0;             // 采样频率：500 Hz
+    double test_duration = 3.0;             // 测试时长：3秒
+    int test_joint = 0;                     // 测试关节编号（0表示第一个关节）
+    double lookahead_time = 0.1;            // 前瞻时间：0.1s [0.03, 0.2]
+    double gain = 200.0;                    // 比例增益：200 [100, 200]
 };
 
 // 数据记录结构
@@ -51,13 +49,12 @@ struct DataRecord
 };
 
 // 全局变量
-std::vector<DataRecord> g_data_records;   // 数据记录
-std::mutex g_data_mutex;                  // 数据互斥锁
-std::atomic<bool> g_sampling(false);      // 采样标志
-std::string g_output_dir;                 // 输出目录路径
-double g_target_position = 0.0;           // 当前目标位置
-std::mutex g_target_mutex;                // 目标位置互斥锁
-std::atomic<bool> g_robot_stopped(false); // 机械臂是否停止
+std::vector<DataRecord> g_data_records; // 数据记录
+std::mutex g_data_mutex;                // 数据互斥锁
+std::atomic<bool> g_sampling(false);    // 采样标志
+std::string g_output_dir;               // 输出目录路径
+double g_target_position = 0.0;         // 当前目标位置
+std::mutex g_target_mutex;              // 目标位置互斥锁
 
 // 创建目录（递归）
 bool createDirectory(const std::string &path)
@@ -100,7 +97,7 @@ std::string generateOutputDirectory(int joint_num)
         << std::setw(2) << tm_now->tm_hour
         << std::setw(2) << tm_now->tm_min
         << std::setw(2) << tm_now->tm_sec
-        << "_joint" << (joint_num + 1);
+        << "_servo_step_joint" << (joint_num + 1);
 
     return oss.str();
 }
@@ -118,14 +115,6 @@ void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig 
     double dt = 1.0 / config.sample_rate;
 
     std::cout << "位置采样线程已启动，采样频率: " << config.sample_rate << " Hz" << std::endl;
-
-    double last_position = 0.0;
-    int stable_count = 0;
-    int required_stable_samples = static_cast<int>(config.stop_window * config.sample_rate);
-    if (required_stable_samples < 1)
-    {
-        required_stable_samples = 1;
-    }
 
     while (g_sampling)
     {
@@ -153,24 +142,6 @@ void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig 
             g_data_records.push_back(record);
         }
 
-        // 检测机械臂是否停止（位置变化小于阈值）
-        double delta = std::abs(actual_position - last_position);
-        if (delta < config.stop_threshold)
-        {
-            stable_count++;
-        }
-        else
-        {
-            stable_count = 0;
-        }
-
-        if (stable_count >= required_stable_samples)
-        {
-            g_robot_stopped = true;
-        }
-
-        last_position = actual_position;
-
         // 控制采样频率
         std::this_thread::sleep_for(std::chrono::duration<double>(dt));
     }
@@ -178,17 +149,44 @@ void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig 
     std::cout << "位置采样线程已停止" << std::endl;
 }
 
-// 执行简易测试（仅发送两条指令）
-void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &config)
+// 等待机械臂到达目标位置
+int waitArrival(RobotInterfacePtr robot_interface)
 {
-    std::cout << "\n========== 开始简易关节测试 ==========" << std::endl;
+    const int max_retry_count = 5;
+    int cnt = 0;
+
+    int exec_id = robot_interface->getMotionControl()->getExecId();
+
+    while (exec_id == -1)
+    {
+        if (cnt++ > max_retry_count)
+        {
+            return -1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        exec_id = robot_interface->getMotionControl()->getExecId();
+    }
+
+    while (robot_interface->getMotionControl()->getExecId() != -1)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    return 0;
+}
+
+// 执行伺服阶跃测试
+int performServoStepTest(RobotInterfacePtr robot_interface, const TestConfig &config)
+{
+    std::cout << "\n========== 开始伺服阶跃响应测试 ==========" << std::endl;
     std::cout << "测试关节: Joint " << (config.test_joint + 1) << std::endl;
-    std::cout << "位置增量: " << (config.step_size * 180 / M_PI) << " 度" << std::endl;
-    std::cout << "运动速度: " << (config.speed * 180 / M_PI) << " 度/秒" << std::endl;
-    std::cout << "加速度: " << (config.acceleration * 180 / M_PI) << " 度/秒²" << std::endl;
+    std::cout << "阶跃幅值: " << (config.step_size * 180 / M_PI) << " 度" << std::endl;
+    std::cout << "伺服周期: " << (config.servo_time * 1000) << " ms" << std::endl;
+    std::cout << "前瞻时间: " << config.lookahead_time << " s" << std::endl;
+    std::cout << "比例增益: " << config.gain << std::endl;
+    std::cout << "测试时长: " << config.test_duration << " 秒" << std::endl;
     std::cout << "采样频率: " << config.sample_rate << " Hz" << std::endl;
-    std::cout << "保持时间: " << config.hold_time << " 秒" << std::endl;
-    std::cout << "======================================\n"
+    std::cout << "==========================================\n"
               << std::endl;
 
     // 获取初始关节位置
@@ -224,63 +222,89 @@ void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &conf
         g_data_records.clear();
     }
 
-    // 重置停止标志
-    g_robot_stopped = false;
+    // 开启伺服模式 (使用新API: 2-透传模式，直接控制电机)
+    std::cout << "开启透传伺服模式..." << std::endl;
+    int ret = robot_interface->getMotionControl()->setServoModeSelect(2);
+    if (ret != 0)
+    {
+        std::cerr << "setServoModeSelect(2) 返回错误码: " << ret << std::endl;
+    }
+
+    // 等待进入伺服模式
+    int wait_count = 0;
+    while (robot_interface->getMotionControl()->getServoModeSelect() != 2)
+    {
+        if (wait_count++ > 50)
+        {
+            std::cerr << "伺服模式使能失败！" << std::endl;
+            return -1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::cout << "伺服模式已开启" << std::endl;
 
     // 启动采样线程
     g_sampling = true;
     std::thread sampling_thread(positionSamplingThread, robot_interface, config);
 
-    std::cout << "开始简易运动..." << std::endl;
+    // 短暂延时确保采样开始
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    std::cout << "开始阶跃运动..." << std::endl;
     auto start_time = std::chrono::high_resolution_clock::now();
 
-    // 第一次指令：目标位置 = 初始位置 + 指定角度
+    // 更新目标位置（阶跃信号）
     {
         std::lock_guard<std::mutex> lock(g_target_mutex);
         g_target_position = target_positions[config.test_joint];
     }
 
-    robot_interface->getMotionControl()->moveJoint(
-        target_positions,
-        config.speed,
-        config.acceleration,
-        0, 0);
-
-    // 等待0.1s后发送第二次指令
-    std::this_thread::sleep_for(std::chrono::duration<double>(config.hold_time));
-
-    // 第二次指令：目标位置 = 初始位置
-    {
-        std::lock_guard<std::mutex> lock(g_target_mutex);
-        g_target_position = initial_positions[config.test_joint];
-    }
-
-    robot_interface->getMotionControl()->moveJoint(
-        initial_positions,
-        config.speed,
-        config.acceleration,
-        0, 0);
-
-    // 等待机械臂停止（由采样线程监控）
-    std::cout << "记录响应数据中";
-    auto start_time_loop = std::chrono::high_resolution_clock::now();
-
-    while (!g_robot_stopped)
+    // 伺服控制循环
+    std::cout << "伺服控制中";
+    int servo_count = 0;
+    while (true)
     {
         auto current_time = std::chrono::high_resolution_clock::now();
         double elapsed = std::chrono::duration<double>(current_time - start_time).count();
 
-        if (elapsed >= config.max_wait)
+        if (elapsed >= config.test_duration)
         {
-            std::cout << "\n达到最长等待时间，停止采样。" << std::endl;
             break;
         }
 
-        std::cout << "." << std::flush;
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // 发送伺服指令（持续发送目标位置）
+        ret = robot_interface->getMotionControl()->servoJoint(
+            target_positions,
+            0.0,                   // a: 加速度（目前不可用）
+            0.0,                   // v: 速度（目前不可用）
+            config.servo_time,     // t: 运行时间
+            config.lookahead_time, // lookahead_time: 前瞻时间
+            config.gain);          // gain: 比例增益
+
+        if (ret != 0 && ret != 2 && ret != 3) // 2=队列满, 3=忙
+        {
+            std::cerr << "\nservoJoint 返回错误码: " << ret << std::endl;
+        }
+
+        servo_count++;
+        if (servo_count % 200 == 0)
+        {
+            std::cout << "." << std::flush;
+        }
+
+        // 伺服周期等待
+        std::this_thread::sleep_for(std::chrono::duration<double>(config.servo_time));
     }
 
-    std::cout << "\n完成！" << std::endl;
+    std::cout << "\n伺服指令发送次数: " << servo_count << std::endl;
+
+    // 等待机械臂稳定
+    std::cout << "等待机械臂稳定..." << std::endl;
+    while (!robot_interface->getRobotState()->isSteady())
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::cout << "机械臂已稳定" << std::endl;
 
     // 停止采样线程
     g_sampling = false;
@@ -289,7 +313,26 @@ void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &conf
         sampling_thread.join();
     }
 
+    // 关闭伺服模式 (使用新API: 0-退出伺服模式)
+    std::cout << "关闭伺服模式..." << std::endl;
+    robot_interface->getMotionControl()->setServoModeSelect(0);
+
+    // 等待退出伺服模式
+    wait_count = 0;
+    while (robot_interface->getMotionControl()->getServoModeSelect() != 0)
+    {
+        if (wait_count++ > 50)
+        {
+            std::cerr << "伺服模式失能失败！" << std::endl;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    std::cout << "伺服模式已关闭" << std::endl;
+
     std::cout << "采集数据点数: " << g_data_records.size() << std::endl;
+
+    return 0;
 }
 
 // 保存数据到CSV文件
@@ -330,11 +373,14 @@ int main(int argc, char **argv)
     if (argc >= 3)
         config.step_size = std::atof(argv[2]) * (M_PI / 180); // 转换为弧度
     if (argc >= 4)
-        config.speed = std::atof(argv[3]) * (M_PI / 180);
+        config.lookahead_time = std::atof(argv[3]);
     if (argc >= 5)
-        config.max_wait = std::atof(argv[4]);
+        config.gain = std::atof(argv[4]);
+    if (argc >= 6)
+        config.test_duration = std::atof(argv[5]);
 
-    std::cout << "\n===== 机械臂关节简易测试程序 =====" << std::endl;
+    std::cout << "\n===== 机械臂关节伺服阶跃响应测试程序 =====" << std::endl;
+    std::cout << "使用 servoJoint 接口直接控制关节电机" << std::endl;
 
     // 创建RPC客户端
     auto rpc_cli = std::make_shared<RpcClient>();
@@ -368,11 +414,15 @@ int main(int argc, char **argv)
         std::cout << "输出目录: " << g_output_dir << std::endl;
 
         // 执行测试
-        performSimpleTest(robot_interface, config);
+        int ret = performServoStepTest(robot_interface, config);
+        if (ret != 0)
+        {
+            std::cerr << "测试执行失败" << std::endl;
+        }
 
         // 保存数据
         std::ostringstream filename;
-        filename << g_output_dir << "/joint_simple_test_j" << (config.test_joint + 1)
+        filename << g_output_dir << "/servo_step_test_j" << (config.test_joint + 1)
                  << "_" << std::fixed << std::setprecision(0)
                  << (config.step_size * 180 / M_PI) << "deg.csv";
 
