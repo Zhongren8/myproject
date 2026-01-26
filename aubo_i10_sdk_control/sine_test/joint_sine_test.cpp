@@ -21,7 +21,7 @@ using namespace arcs::aubo_sdk;
 #endif
 
 // 配置参数
-#define LOCAL_IP "192.168.1.60"
+#define LOCAL_IP "192.168.3.60"
 #define RPC_PORT 30004
 #define DATA_BASE_DIR "/home/xuhongwei/AUBO_i10/aubo_i10_sdk_control/data"
 

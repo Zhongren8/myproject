@@ -24,7 +24,7 @@ using namespace arcs::aubo_sdk;
 #endif
 
 // 配置参数
-#define LOCAL_IP "192.168.1.60"
+#define LOCAL_IP "192.168.3.60"
 #define RPC_PORT 30004
 #define DATA_BASE_DIR "/home/xuhongwei/AUBO_i10/aubo_i10_sdk_control/data"
 
@@ -51,12 +51,13 @@ struct DataRecord
 };
 
 // 全局变量
-std::vector<DataRecord> g_data_records; // 数据记录
-std::mutex g_data_mutex;                // 数据互斥锁
-std::atomic<bool> g_sampling(false);    // 采样标志
-std::string g_output_dir;               // 输出目录路径
-double g_target_position = 0.0;         // 当前目标位置
-std::mutex g_target_mutex;              // 目标位置互斥锁
+std::vector<DataRecord> g_data_records;   // 数据记录
+std::mutex g_data_mutex;                  // 数据互斥锁
+std::atomic<bool> g_sampling(false);      // 采样标志
+std::string g_output_dir;                 // 输出目录路径
+double g_target_position = 0.0;           // 当前目标位置
+std::mutex g_target_mutex;                // 目标位置互斥锁
+std::atomic<bool> g_robot_stopped(false); // 机械臂是否停止
 
 // 创建目录（递归）
 bool createDirectory(const std::string &path)
@@ -118,6 +119,14 @@ void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig 
 
     std::cout << "位置采样线程已启动，采样频率: " << config.sample_rate << " Hz" << std::endl;
 
+    double last_position = 0.0;
+    int stable_count = 0;
+    int required_stable_samples = static_cast<int>(config.stop_window * config.sample_rate);
+    if (required_stable_samples < 1)
+    {
+        required_stable_samples = 1;
+    }
+
     while (g_sampling)
     {
         auto current_time = std::chrono::high_resolution_clock::now();
@@ -143,6 +152,24 @@ void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig 
             record.actual_position = actual_position;
             g_data_records.push_back(record);
         }
+
+        // 检测机械臂是否停止（位置变化小于阈值）
+        double delta = std::abs(actual_position - last_position);
+        if (delta < config.stop_threshold)
+        {
+            stable_count++;
+        }
+        else
+        {
+            stable_count = 0;
+        }
+
+        if (stable_count >= required_stable_samples)
+        {
+            g_robot_stopped = true;
+        }
+
+        last_position = actual_position;
 
         // 控制采样频率
         std::this_thread::sleep_for(std::chrono::duration<double>(dt));
@@ -197,6 +224,9 @@ void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &conf
         g_data_records.clear();
     }
 
+    // 重置停止标志
+    g_robot_stopped = false;
+
     // 启动采样线程
     g_sampling = true;
     std::thread sampling_thread(positionSamplingThread, robot_interface, config);
@@ -231,40 +261,14 @@ void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &conf
         config.acceleration,
         0, 0);
 
-    // 等待机械臂停止（位置变化小于阈值，持续一段时间）
+    // 等待机械臂停止（由采样线程监控）
     std::cout << "记录响应数据中";
-    double last_position = initial_positions[config.test_joint];
-    int stable_count = 0;
-    int required_stable_samples = static_cast<int>(config.stop_window * config.sample_rate);
-    if (required_stable_samples < 1)
-    {
-        required_stable_samples = 1;
-    }
+    auto start_time_loop = std::chrono::high_resolution_clock::now();
 
-    while (true)
+    while (!g_robot_stopped)
     {
         auto current_time = std::chrono::high_resolution_clock::now();
         double elapsed = std::chrono::duration<double>(current_time - start_time).count();
-
-        std::vector<double> all_positions = robot_interface->getRobotState()->getJointPositions();
-        double current_position = all_positions[config.test_joint];
-        double delta = std::abs(current_position - last_position);
-
-        if (delta < config.stop_threshold)
-        {
-            stable_count++;
-        }
-        else
-        {
-            stable_count = 0;
-        }
-
-        last_position = current_position;
-
-        if (stable_count >= required_stable_samples)
-        {
-            break;
-        }
 
         if (elapsed >= config.max_wait)
         {
@@ -273,7 +277,7 @@ void performSimpleTest(RobotInterfacePtr robot_interface, const TestConfig &conf
         }
 
         std::cout << "." << std::flush;
-        std::this_thread::sleep_for(std::chrono::duration<double>(1.0 / config.sample_rate));
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 
     std::cout << "\n完成！" << std::endl;

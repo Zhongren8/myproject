@@ -24,27 +24,27 @@ using namespace arcs::aubo_sdk;
 #endif
 
 // 配置参数
-#define LOCAL_IP "192.168.1.60"
+#define LOCAL_IP "192.168.3.60"
 #define RPC_PORT 30004
 #define DATA_BASE_DIR "/home/xuhongwei/AUBO_i10/aubo_i10_sdk_control/data"
 
 // 测试参数
 struct TestConfig
 {
-    double step_size = 30.0 * (M_PI / 180);     // 阶跃幅值：30度
-    double test_duration = 5.0;                 // 测试时长：5秒
-    double sample_rate = 100.0;                 // 采样频率：100 Hz
-    int test_joint = 0;                         // 测试关节编号（0表示第一个关节）
-    double speed = 60.0 * (M_PI / 180);         // 运动速度：60度/秒
-    double acceleration = 60.0 * (M_PI / 180);  // 加速度：60度/秒²
+    double step_size = 30.0 * (M_PI / 180);    // 阶跃幅值：30度
+    double test_duration = 5.0;                // 测试时长：5秒
+    double sample_rate = 100.0;                // 采样频率：100 Hz
+    int test_joint = 0;                        // 测试关节编号（0表示第一个关节）
+    double speed = 60.0 * (M_PI / 180);        // 运动速度：60度/秒
+    double acceleration = 60.0 * (M_PI / 180); // 加速度：60度/秒²
 };
 
 // 数据记录结构
 struct DataRecord
 {
-    double timestamp;                     // 时间戳
-    double target_position;               // 目标位置（单关节）
-    double actual_position;               // 实际位置（单关节）
+    double timestamp;       // 时间戳
+    double target_position; // 目标位置（单关节）
+    double actual_position; // 实际位置（单关节）
 };
 
 // 全局变量
@@ -158,7 +158,8 @@ void performStepTest(RobotInterfacePtr robot_interface, const TestConfig &config
     std::cout << "加速度: " << (config.acceleration * 180 / M_PI) << " 度/秒²" << std::endl;
     std::cout << "测试时长: " << config.test_duration << " 秒" << std::endl;
     std::cout << "采样频率: " << config.sample_rate << " Hz" << std::endl;
-    std::cout << "======================================\n" << std::endl;
+    std::cout << "======================================\n"
+              << std::endl;
 
     // 获取初始关节位置
     std::vector<double> initial_positions = getInitialJointPositions(robot_interface);
@@ -169,7 +170,8 @@ void performStepTest(RobotInterfacePtr robot_interface, const TestConfig &config
         if (i < initial_positions.size() - 1)
             std::cout << ", ";
     }
-    std::cout << "\n" << std::endl;
+    std::cout << "\n"
+              << std::endl;
 
     // 计算目标位置
     std::vector<double> target_positions = initial_positions;
@@ -177,7 +179,8 @@ void performStepTest(RobotInterfacePtr robot_interface, const TestConfig &config
 
     std::cout << "目标位置 Joint " << (config.test_joint + 1) << ": "
               << (target_positions[config.test_joint] * 180 / M_PI) << " 度" << std::endl;
-    std::cout << "位置增量: " << (config.step_size * 180 / M_PI) << " 度\n" << std::endl;
+    std::cout << "位置增量: " << (config.step_size * 180 / M_PI) << " 度\n"
+              << std::endl;
 
     // 设置初始目标位置
     {
