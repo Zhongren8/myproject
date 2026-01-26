@@ -29,11 +29,22 @@ target_link_libraries(servo_step_test
     pthread
 )
 
+# 添加正弦波伺服跟踪测试可执行文件
+add_executable(servo_sine_test 
+    servo_sine_test/servo_sine_test.cpp
+)
+
+# 链接库
+target_link_libraries(servo_sine_test
+    aubo_sdk
+    pthread
+)
+
 # 设置输出目录
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 # 安装规则
-install(TARGETS servo_step_test
+install(TARGETS servo_step_test servo_sine_test
     RUNTIME DESTINATION bin
 )
 
