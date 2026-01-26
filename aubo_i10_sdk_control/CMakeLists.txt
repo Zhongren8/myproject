@@ -40,11 +40,22 @@ target_link_libraries(joint_sine_test
     pthread
 )
 
+# 添加简易关节测试可执行文件
+add_executable(joint_simple_test 
+    simple_test/joint_simple_test.cpp
+)
+
+# 链接库
+target_link_libraries(joint_simple_test
+    aubo_sdk
+    pthread
+)
+
 # 设置输出目录
 set(EXECUTABLE_OUTPUT_PATH ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
 # 安装规则
-install(TARGETS joint_step_test joint_sine_test
+install(TARGETS joint_step_test joint_sine_test joint_simple_test
     RUNTIME DESTINATION bin
 )
 

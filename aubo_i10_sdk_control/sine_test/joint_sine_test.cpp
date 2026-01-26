@@ -1,9 +1,6 @@
 #include <iostream>
 #include <fstream>
 #include <vector>
-#include <thread>
-#include <mutex>
-#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <iomanip>
@@ -34,17 +31,15 @@ struct TestConfig
     double amplitude = 30.0 * (M_PI / 180);     // 正弦波幅值：30度
     double frequency = 0.2;                     // 正弦波频率：0.2 Hz
     double test_duration = 30.0;                // 测试时长：30秒
-    double sample_rate = 100.0;                 // 采样频率：100 Hz
-    double control_rate = 50.0;                 // 控制频率：50 Hz
+    double sample_rate = 100.0;                 // 采集频率：100 Hz
+    double control_rate = 50.0;                 // 控制频率：50 Hz（提高控制频率改善跟踪性能）
     int test_joint = 0;                         // 测试关节编号（0表示第一个关节）
     double speed = 360.0 * (M_PI / 180);        // 运动速度：360度/秒 (放开限制)
     double acceleration = 720.0 * (M_PI / 180); // 加速度：720度/秒² (放开限制)
 };
 
 // 全局变量
-std::atomic<bool> g_sampling(false); // 采样标志
-std::atomic<bool> g_running(true);   // 运行标志
-std::string g_output_dir;            // 输出目录路径
+std::string g_output_dir; // 输出目录路径
 
 // 创建目录（递归）
 bool createDirectory(const std::string &path)
@@ -98,125 +93,7 @@ std::vector<double> getInitialJointPositions(RobotInterfacePtr robot_interface)
     return robot_interface->getRobotState()->getJointPositions();
 }
 
-// 位置采样线程 - 记录实际关节位置到文件
-void positionSamplingThread(RobotInterfacePtr robot_interface,
-                            const TestConfig &config,
-                            const std::string &actual_file_path,
-                            std::chrono::high_resolution_clock::time_point start_time)
-{
-    double dt = 1.0 / config.sample_rate;
-
-    std::cout << "位置采样线程已启动，采样频率: " << config.sample_rate << " Hz" << std::endl;
-
-    // 打开实际位置记录文件
-    std::ofstream actual_file(actual_file_path);
-    if (!actual_file.is_open())
-    {
-        std::cerr << "无法打开实际位置文件: " << actual_file_path << std::endl;
-        return;
-    }
-
-    // 写入文件表头
-    actual_file << "timestamp,actual_position\n";
-
-    int sample_count = 0;
-    while (g_sampling)
-    {
-        auto current_time = std::chrono::high_resolution_clock::now();
-        double elapsed = std::chrono::duration<double>(current_time - start_time).count();
-
-        // 读取当前关节位置
-        std::vector<double> all_positions = robot_interface->getRobotState()->getJointPositions();
-        double actual_position = all_positions[config.test_joint];
-
-        // 直接写入文件
-        actual_file << std::fixed << std::setprecision(6)
-                    << elapsed << ","
-                    << (actual_position * 180 / M_PI) << "\n";
-
-        sample_count++;
-
-        // 控制采样频率
-        std::this_thread::sleep_for(std::chrono::duration<double>(dt));
-    }
-
-    actual_file.close();
-    std::cout << "位置采样线程已停止，共记录 " << sample_count << " 个采样点" << std::endl;
-    std::cout << "实际位置已保存到: " << actual_file_path << std::endl;
-}
-
-// 正弦波跟踪线程 - 生成并发送正弦波目标位置，记录到文件
-void sineTrackingThread(RobotInterfacePtr robot_interface,
-                        const TestConfig &config,
-                        const std::vector<double> &initial_positions,
-                        const std::string &target_file_path,
-                        std::chrono::high_resolution_clock::time_point start_time)
-{
-    double dt = 1.0 / config.control_rate;
-
-    std::cout << "正弦波跟踪线程已启动，控制频率: " << config.control_rate << " Hz" << std::endl;
-
-    // 打开目标位置记录文件
-    std::ofstream target_file(target_file_path);
-    if (!target_file.is_open())
-    {
-        std::cerr << "无法打开目标位置文件: " << target_file_path << std::endl;
-        return;
-    }
-
-    // 写入文件表头
-    target_file << "timestamp,target_position\n";
-
-    int command_count = 0;
-    while (g_running)
-    {
-        auto current_time = std::chrono::high_resolution_clock::now();
-        double elapsed = std::chrono::duration<double>(current_time - start_time).count();
-
-        // 检查是否超过测试时长
-        if (elapsed >= config.test_duration)
-        {
-            g_running = false;
-            break;
-        }
-
-        // 计算正弦波增量
-        double sine_offset = config.amplitude * std::sin(2.0 * M_PI * config.frequency * elapsed);
-
-        // 计算目标位置
-        std::vector<double> target_positions = initial_positions;
-        target_positions[config.test_joint] = initial_positions[config.test_joint] + sine_offset;
-
-        // 记录目标位置到文件
-        target_file << std::fixed << std::setprecision(6)
-                    << elapsed << ","
-                    << (target_positions[config.test_joint] * 180 / M_PI) << "\n";
-
-        // 发送运动指令
-        try
-        {
-            robot_interface->getMotionControl()->moveJoint(
-                target_positions,
-                config.speed,
-                config.acceleration,
-                0, 0);
-            command_count++;
-        }
-        catch (const std::exception &e)
-        {
-            std::cerr << "运动控制错误: " << e.what() << std::endl;
-        }
-
-        // 控制控制频率
-        std::this_thread::sleep_for(std::chrono::duration<double>(dt));
-    }
-
-    target_file.close();
-    std::cout << "正弦波跟踪线程已停止，共发送 " << command_count << " 条指令" << std::endl;
-    std::cout << "目标位置已保存到: " << target_file_path << std::endl;
-}
-
-// 执行正弦波跟踪测试
+// 单线程正弦波跟踪测试 - 同时记录目标位置、实际位置并发送控制指令
 void performSineTest(RobotInterfacePtr robot_interface, const TestConfig &config)
 {
     std::cout << "\n========== 开始正弦波跟踪测试 ==========" << std::endl;
@@ -227,7 +104,7 @@ void performSineTest(RobotInterfacePtr robot_interface, const TestConfig &config
     std::cout << "运动速度: " << (config.speed * 180 / M_PI) << " 度/秒" << std::endl;
     std::cout << "加速度: " << (config.acceleration * 180 / M_PI) << " 度/秒²" << std::endl;
     std::cout << "测试时长: " << config.test_duration << " 秒" << std::endl;
-    std::cout << "采样频率: " << config.sample_rate << " Hz" << std::endl;
+    std::cout << "采集频率: " << config.sample_rate << " Hz" << std::endl;
     std::cout << "控制频率: " << config.control_rate << " Hz" << std::endl;
     std::cout << "======================================\n"
               << std::endl;
@@ -251,61 +128,106 @@ void performSineTest(RobotInterfacePtr robot_interface, const TestConfig &config
               << ((initial_positions[config.test_joint] + config.amplitude) * 180 / M_PI) << "] 度\n"
               << std::endl;
 
-    // 生成文件路径
-    std::ostringstream target_filename;
-    target_filename << g_output_dir << "/target_positions_j" << (config.test_joint + 1) << ".csv";
+    // 生成数据文件路径
+    std::ostringstream data_filename;
+    data_filename << g_output_dir << "/sine_tracking_data_j" << (config.test_joint + 1) << ".csv";
 
-    std::ostringstream actual_filename;
-    actual_filename << g_output_dir << "/actual_positions_j" << (config.test_joint + 1) << ".csv";
+    // 打开数据文件
+    std::ofstream data_file(data_filename.str());
+    if (!data_file.is_open())
+    {
+        std::cerr << "无法打开数据文件: " << data_filename.str() << std::endl;
+        return;
+    }
 
-    // 创建共享的起始时间点，确保两个线程同步开始计时
-    std::cout << "准备启动线程..." << std::endl;
-    g_sampling = true;
-    g_running = true;
-
-    // 创建统一的起始时间点
-    auto shared_start_time = std::chrono::high_resolution_clock::now();
-
-    // 几乎同时启动两个线程，使用相同的起始时间
-    std::thread sampling_thread(positionSamplingThread, robot_interface, config, actual_filename.str(), shared_start_time);
-    std::thread tracking_thread(sineTrackingThread, robot_interface, config,
-                                initial_positions, target_filename.str(), shared_start_time);
+    // 写入文件表头
+    data_file << "timestamp,actual_position,target_position\n";
 
     std::cout << "开始正弦波跟踪运动..." << std::endl;
-    auto start_time = std::chrono::high_resolution_clock::now();
 
-    // 等待测试完成，显示进度
-    while (g_running)
+    auto start_time = std::chrono::high_resolution_clock::now();
+    double sample_dt = 1.0 / config.sample_rate;   // 采集周期：0.01秒(100Hz)
+    double control_dt = 1.0 / config.control_rate; // 控制周期：0.1秒(10Hz)
+
+    int data_count = 0;
+    int control_count = 0;
+    double last_control_time = 0.0;
+    double current_target_position = initial_positions[config.test_joint]; // 当前目标位置
+
+    std::cout << "采集周期: " << (sample_dt * 1000) << " ms, 控制周期: " << (control_dt * 1000) << " ms" << std::endl;
+
+    while (true)
     {
         auto current_time = std::chrono::high_resolution_clock::now();
         double elapsed = std::chrono::duration<double>(current_time - start_time).count();
 
-        std::cout << "\r进度: " << std::fixed << std::setprecision(1)
-                  << (elapsed / config.test_duration * 100.0) << "% "
-                  << "(" << elapsed << "/" << config.test_duration << "s)"
-                  << std::flush;
+        // 检查是否超过测试时长
+        if (elapsed >= config.test_duration)
+        {
+            break;
+        }
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        // 1. 读取当前实际位置
+        std::vector<double> current_positions = robot_interface->getRobotState()->getJointPositions();
+        double actual_position = current_positions[config.test_joint];
+
+        // 2. 判断是否需要更新目标位置并发送控制指令
+        bool should_control = (elapsed - last_control_time) >= control_dt;
+
+        if (should_control)
+        {
+            // 计算新的正弦波目标位置
+            double sine_offset = config.amplitude * std::sin(2.0 * M_PI * config.frequency * elapsed);
+            std::vector<double> target_positions = initial_positions;
+            target_positions[config.test_joint] = initial_positions[config.test_joint] + sine_offset;
+            current_target_position = target_positions[config.test_joint];
+
+            // 发送运动指令
+            try
+            {
+                robot_interface->getMotionControl()->moveJoint(
+                    target_positions,
+                    config.speed,
+                    config.acceleration,
+                    0, 0);
+                control_count++;
+                last_control_time = elapsed;
+            }
+            catch (const std::exception &e)
+            {
+                std::cerr << "运动控制错误: " << e.what() << std::endl;
+            }
+        }
+
+        // 3. 每个采集周期都写入数据（使用当前有效的目标位置）
+        data_file << std::fixed << std::setprecision(6)
+                  << elapsed << ","
+                  << (actual_position * 180 / M_PI) << ","
+                  << (current_target_position * 180 / M_PI) << "\n";
+        data_count++;
+
+        // 显示进度
+        if (data_count % 100 == 0)
+        {
+            std::cout << "\r进度: " << std::fixed << std::setprecision(1)
+                      << (elapsed / config.test_duration * 100.0) << "% "
+                      << "(" << elapsed << "/" << config.test_duration << "s) "
+                      << "数据点: " << data_count << ", 控制指令: " << control_count
+                      << std::flush;
+        }
+
+        // 4. 控制采集频率
+        std::this_thread::sleep_for(std::chrono::duration<double>(sample_dt));
     }
+
+    data_file.close();
 
     std::cout << "\n完成！" << std::endl;
-
-    // 等待跟踪线程结束
-    if (tracking_thread.joinable())
-    {
-        tracking_thread.join();
-    }
-
-    // 停止采样线程
-    g_sampling = false;
-    if (sampling_thread.joinable())
-    {
-        sampling_thread.join();
-    }
-
-    std::cout << "\n数据记录完成！" << std::endl;
-    std::cout << "目标位置文件: " << target_filename.str() << std::endl;
-    std::cout << "实际位置文件: " << actual_filename.str() << std::endl;
+    std::cout << "共记录 " << data_count << " 个数据点" << std::endl;
+    std::cout << "共发送 " << control_count << " 条控制指令" << std::endl;
+    std::cout << "实际采集频率: " << (data_count / config.test_duration) << " Hz" << std::endl;
+    std::cout << "实际控制频率: " << (control_count / config.test_duration) << " Hz" << std::endl;
+    std::cout << "数据已保存到: " << data_filename.str() << std::endl;
 }
 
 // 主函数
