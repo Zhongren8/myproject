@@ -20,6 +20,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <behaviortree_cpp/bt_factory.h>
 #include <behaviortree_cpp/loggers/bt_cout_logger.h>
+#include <ament_index_cpp/get_package_share_directory.hpp>
 
 #include "chery_paint_ros2/behaviors.hpp"
 #include "chery_paint_ros2/moveit_interface.hpp"
@@ -28,12 +29,14 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#include <fstream>
+#include <sstream>
 
 class PaintBTNode : public rclcpp::Node
 {
 public:
     PaintBTNode()
-        : Node("paint_bt_node", rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true)), running_(false), loop_mode_(false), stop_requested_(false), paint_count_(0)
+        : Node("paint_bt_node", rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true)), running_(false), loop_mode_(false), stop_requested_(false)
     {
         RCLCPP_INFO(get_logger(), "============================================================");
         RCLCPP_INFO(get_logger(), "AUBO i10 C++ 行为树喷漆节点启动中...");
@@ -111,15 +114,12 @@ public:
 
                 if (status == BT::NodeStatus::SUCCESS)
                 {
-                    paint_count_++;
-                    RCLCPP_INFO(get_logger(), "============================================================");
-                    RCLCPP_INFO(get_logger(), "✓ 任务执行成功！累计喷漆次数: %d", paint_count_);
-                    RCLCPP_INFO(get_logger(), "============================================================");
+                    RCLCPP_INFO(get_logger(), "✓ 任务执行成功");
 
                     if (loop_mode_)
                     {
                         // 循环模式：重新创建树
-                        RCLCPP_INFO(get_logger(), "🔄 循环模式 - 开始下一次喷漆...");
+                        RCLCPP_INFO(get_logger(), "🔄 循环模式 - 重新执行任务...");
                         std::this_thread::sleep_for(std::chrono::seconds(1));
                         tree_ = std::make_unique<BT::Tree>(factory_.createTree(current_tree_name_, blackboard_));
                     }
@@ -132,9 +132,7 @@ public:
                 }
                 else if (status == BT::NodeStatus::FAILURE)
                 {
-                    RCLCPP_ERROR(get_logger(), "============================================================");
-                    RCLCPP_ERROR(get_logger(), "✗ 任务执行失败！");
-                    RCLCPP_ERROR(get_logger(), "============================================================");
+                    RCLCPP_ERROR(get_logger(), "✗ 任务执行失败");
                     tree_.reset();
                     running_ = false;
                     loop_mode_ = false;
@@ -152,66 +150,71 @@ private:
         // 轨迹配置
         declare_parameter("trajectory_file_path",
                           "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv");
+        // 行为树配置
+        declare_parameter("bt_xml_dir",
+                          "");
     }
 
     void loadConfig()
     {
         trajectory_file_path_ = get_parameter("trajectory_file_path").as_string();
+        bt_xml_dir_ = get_parameter("bt_xml_dir").as_string();
+
+        // 如果未配置XML目录，使用安装目录下的defaults
+        if (bt_xml_dir_.empty())
+        {
+            std::string install_prefix = ament_index_cpp::get_package_share_directory("chery_paint_ros2");
+            bt_xml_dir_ = install_prefix + "/behaviors";
+        }
 
         RCLCPP_INFO(get_logger(), "配置参数:");
         RCLCPP_INFO(get_logger(), "  轨迹文件: %s", trajectory_file_path_.c_str());
+        RCLCPP_INFO(get_logger(), "  行为树目录: %s", bt_xml_dir_.c_str());
     }
 
     void createBehaviorTreeXML()
     {
-        // 喷漆任务树
-        // 止于查看此@@@@@@@@@@@@@@@@@@@@@
-        std::string paint_tree_xml = R"(
-        <root BTCPP_format="4">
-            <BehaviorTree ID="PaintTask">
-                <Sequence>
-                    <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
-                    <Delay delay_seconds="1.0"/>
-                    <ExecutePaintTrajectory csv_file=")" +
-                                     trajectory_file_path_ +
-                                     R"("/>
-                    <Delay delay_seconds="1.0"/>
-                    <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
-                </Sequence>
-            </BehaviorTree>
-        </root>
-        )";
+        // 定义行为树文件
+        std::vector<std::pair<std::string, std::string>> behavior_trees = {
+            {"PaintTask", "paint_task.xml"},
+            {"ResetTask", "reset_task.xml"},
+            {"TestTask", "test_task.xml"}};
 
-        // 复位任务树
-        std::string reset_tree_xml = R"(
-        <root BTCPP_format="4">
-            <BehaviorTree ID="ResetTask">
-                <Sequence>
-                    <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
-                </Sequence>
-            </BehaviorTree>
-        </root>
-        )";
+        for (const auto &[tree_id, filename] : behavior_trees)
+        {
+            std::string file_path = bt_xml_dir_ + "/" + filename;
 
-        // 测试任务树
-        std::string test_tree_xml = R"(
-        <root BTCPP_format="4">
-            <BehaviorTree ID="TestTask">
-                <Sequence>
-                    <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
-                    <Delay delay_seconds="2.0"/>
-                    <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
-                    <Delay delay_seconds="2.0"/>
-                    <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
-                </Sequence>
-            </BehaviorTree>
-        </root>
-        )";
+            // 读取XML文件
+            std::ifstream xml_file(file_path);
+            if (!xml_file.is_open())
+            {
+                RCLCPP_ERROR(get_logger(), "✗ 无法打开行为树文件: %s", file_path.c_str());
+                continue;
+            }
 
-        // 注册行为树
-        factory_.registerBehaviorTreeFromText(paint_tree_xml);
-        factory_.registerBehaviorTreeFromText(reset_tree_xml);
-        factory_.registerBehaviorTreeFromText(test_tree_xml);
+            std::stringstream buffer;
+            buffer << xml_file.rdbuf();
+            std::string xml_content = buffer.str();
+            xml_file.close();
+
+            // 替换变量占位符
+            size_t pos = xml_content.find("@{trajectory_file_path}");
+            if (pos != std::string::npos)
+            {
+                xml_content.replace(pos, std::string("@{trajectory_file_path}").length(), trajectory_file_path_);
+            }
+
+            // 注册行为树
+            try
+            {
+                factory_.registerBehaviorTreeFromText(xml_content);
+                RCLCPP_INFO(get_logger(), "✓ 已加载行为树: %s (%s)", tree_id.c_str(), file_path.c_str());
+            }
+            catch (const std::exception &e)
+            {
+                RCLCPP_ERROR(get_logger(), "✗ 注册行为树失败 %s: %s", tree_id.c_str(), e.what());
+            }
+        }
 
         RCLCPP_INFO(get_logger(), "✓ 行为树XML注册完成");
     }
@@ -324,10 +327,10 @@ private:
     std::atomic<bool> running_;
     std::atomic<bool> loop_mode_;
     std::atomic<bool> stop_requested_;
-    int paint_count_;
 
     // 配置
     std::string trajectory_file_path_;
+    std::string bt_xml_dir_;
 };
 
 int main(int argc, char **argv)

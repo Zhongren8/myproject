@@ -23,6 +23,7 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(chery_paint_msg REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 
 # 头文件目录
 include_directories(include)
@@ -69,6 +70,7 @@ ament_target_dependencies(paint_bt_node
   tf2_geometry_msgs
   behaviortree_cpp
   chery_paint_msg
+  ament_index_cpp
 )
 
 # ============================================================================
@@ -86,6 +88,10 @@ install(TARGETS paint_bt_node
 
 install(DIRECTORY include/
   DESTINATION include
+)
+
+install(DIRECTORY behaviors/
+  DESTINATION share/${PROJECT_NAME}/behaviors
 )
 
 if(BUILD_TESTING)
