@@ -7,7 +7,10 @@
 - 🎯 MoveIt2 高级运动规划（TRRT 算法）
 - 🧱 自动场景管理（桌面、墙壁障碍物）
 - � 精确速度控制（关节速度级别）
-- 📊 实时可视化（RViz）- 📈 轨迹跟踪分析（位置与姿态误差分析）
+- 📊 实时可视化（RViz）
+- 📈 轨迹跟踪分析（位置与姿态误差分析）
+- 🌳 **C++ 行为树喷漆系统**（BehaviorTree.CPP + Groot2可视化）
+
 ---
 
 ## 🚀 快速开始
@@ -38,6 +41,22 @@ ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 # 或：轨迹跟踪精度分析（记录实际轨迹数据）
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 ```
+
+### 运行喷漆系统（C++ 行为树）
+
+```bash
+# 启动 MoveIt2 + 行为树喷漆节点
+ros2 launch chery_paint_bring_up paint_system.launch.py
+
+# 新终端：发送喷漆命令
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
+
+# 启用 Groot2 实时监控（需 Groot2 PRO）
+ros2 run chery_paint_ros2 paint_bt_node --ros-args -p groot_monitoring:=true
+# 然后在 Groot2 中连接到 localhost:1667
+```
+
+详细文档：[src/chery_paint/chery_paint_ros2/README.md](src/chery_paint/chery_paint_ros2/README.md)
 
 ---
 
@@ -153,6 +172,22 @@ AUBO_i10/
 │       ├── config/
 │       │   └── aubo_i10.yaml                      # 机械臂配置
 │       └── CMakeLists.txt
+│
+│   └── chery_paint/                   # 🎨 行为树喷漆系统
+│       ├── chery_paint_ros2/          # C++ 行为树实现（核心）
+│       │   ├── src/
+│       │   │   ├── paint_bt_node.cpp              # 行为树管理节点
+│       │   │   ├── moveit_interface.cpp           # MoveIt2 封装（线程安全）
+│       │   │   └── behaviors/                     # 行为节点实现
+│       │   ├── behaviors/                         # 行为树 XML 定义
+│       │   │   ├── paint_task.xml                 # 喷漆任务
+│       │   │   ├── reset_task.xml                 # 复位任务
+│       │   │   ├── test_task.xml                  # 测试任务
+│       │   │   └── tree_nodes_model.xml           # Groot2 节点模型
+│       │   └── config/
+│       │       └── task_config.yaml               # 任务配置（含 Groot2 设置）
+│       ├── chery_paint_msg/           # 消息/服务定义
+│       └── chery_paint_bring_up/      # 启动文件
 │
 ├── trajectory/                        # 轨迹数据与分析
 │   ├── trajectory_radians.csv         # 645点原始轨迹（xyz-mm, rpy-rad）

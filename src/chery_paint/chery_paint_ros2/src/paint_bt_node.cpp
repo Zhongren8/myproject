@@ -20,6 +20,8 @@
 #include <std_msgs/msg/string.hpp>
 #include <behaviortree_cpp/bt_factory.h>
 #include <behaviortree_cpp/loggers/bt_cout_logger.h>
+#include <behaviortree_cpp/loggers/groot2_publisher.h>
+#include <behaviortree_cpp/xml_parsing.h>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 
 #include "chery_paint_ros2/behaviors.hpp"
@@ -59,9 +61,6 @@ public:
         // 初始化行为树工厂
         registerBehaviors(factory_);
 
-        // 创建行为树XML
-        createBehaviorTreeXML();
-
         RCLCPP_INFO(get_logger(), "✓ 喷漆节点初始化完成");
         RCLCPP_INFO(get_logger(), "等待命令... (调用 ~/send_command 服务)");
         RCLCPP_INFO(get_logger(), "============================================================");
@@ -81,6 +80,9 @@ public:
         blackboard_->set("node", shared_this);
 
         RCLCPP_INFO(get_logger(), "✓ MoveIt2 接口初始化完成");
+
+        // 导出TreeNodesModel供Groot2使用
+        exportTreeNodesModel();
     }
 
     /**
@@ -102,6 +104,7 @@ public:
                     RCLCPP_WARN(get_logger(), "⏹ 收到停止请求，中止当前任务");
                     tree_->haltTree();
                     tree_.reset();
+                    publisher_groot2_.reset();
                     running_ = false;
                     stop_requested_ = false;
                     loop_mode_ = false;
@@ -122,6 +125,12 @@ public:
                         RCLCPP_INFO(get_logger(), "🔄 循环模式 - 重新执行任务...");
                         std::this_thread::sleep_for(std::chrono::seconds(1));
                         tree_ = std::make_unique<BT::Tree>(factory_.createTree(current_tree_name_, blackboard_));
+
+                        // 重新附加Groot2 publisher
+                        if (groot_monitoring_)
+                        {
+                            publisher_groot2_ = std::make_unique<BT::Groot2Publisher>(*tree_, groot_port_);
+                        }
                     }
                     else
                     {
@@ -153,12 +162,17 @@ private:
         // 行为树配置
         declare_parameter("bt_xml_dir",
                           "");
+        // Groot2监控配置
+        declare_parameter("groot_monitoring", false);
+        declare_parameter("groot_port", 1667);
     }
 
     void loadConfig()
     {
         trajectory_file_path_ = get_parameter("trajectory_file_path").as_string();
         bt_xml_dir_ = get_parameter("bt_xml_dir").as_string();
+        groot_monitoring_ = get_parameter("groot_monitoring").as_bool();
+        groot_port_ = get_parameter("groot_port").as_int();
 
         // 如果未配置XML目录，使用安装目录下的defaults
         if (bt_xml_dir_.empty())
@@ -170,10 +184,8 @@ private:
         RCLCPP_INFO(get_logger(), "配置参数:");
         RCLCPP_INFO(get_logger(), "  轨迹文件: %s", trajectory_file_path_.c_str());
         RCLCPP_INFO(get_logger(), "  行为树目录: %s", bt_xml_dir_.c_str());
-    }
-
-    void createBehaviorTreeXML()
-    {
+        RCLCPP_INFO(get_logger(), "  Groot2监控: %s (端口:%d)",
+                    groot_monitoring_ ? "已启用" : "未启用", groot_port_);
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
             {"PaintTask", "paint_task.xml"},
@@ -217,6 +229,27 @@ private:
         }
 
         RCLCPP_INFO(get_logger(), "✓ 行为树XML注册完成");
+    }
+
+    void exportTreeNodesModel()
+    {
+        // 导出TreeNodesModel XML供Groot2使用
+        std::string xml_models = BT::writeTreeNodesModelXML(factory_);
+
+        // 保存到文件
+        std::string models_file = bt_xml_dir_ + "/tree_nodes_model.xml";
+        std::ofstream file(models_file);
+        if (file.is_open())
+        {
+            file << xml_models;
+            file.close();
+            RCLCPP_INFO(get_logger(), "✓ TreeNodesModel已导出: %s", models_file.c_str());
+            RCLCPP_INFO(get_logger(), "  可在Groot2中导入此文件以获取节点模型");
+        }
+        else
+        {
+            RCLCPP_WARN(get_logger(), "✗ 无法保存TreeNodesModel到文件");
+        }
     }
 
     void commandCallback(
@@ -286,6 +319,23 @@ private:
         {
             tree_ = std::make_unique<BT::Tree>(factory_.createTree(tree_name, blackboard_));
             current_tree_name_ = tree_name;
+
+            // 如果启用Groot2监控，创建publisher
+            if (groot_monitoring_)
+            {
+                try
+                {
+                    publisher_groot2_ = std::make_unique<BT::Groot2Publisher>(*tree_, groot_port_);
+                    RCLCPP_INFO(get_logger(), "✓ Groot2监控已启动，端口: %d", groot_port_);
+                    RCLCPP_INFO(get_logger(), "  请在Groot2中连接到 localhost:%d", groot_port_);
+                }
+                catch (const std::exception &e)
+                {
+                    RCLCPP_WARN(get_logger(), "✗ Groot2启动失败: %s", e.what());
+                    RCLCPP_WARN(get_logger(), "  请确保安装了Groot2 PRO版本且端口未被占用");
+                }
+            }
+
             running_ = true;
             stop_requested_ = false;
 
@@ -331,6 +381,11 @@ private:
     // 配置
     std::string trajectory_file_path_;
     std::string bt_xml_dir_;
+    bool groot_monitoring_;
+    int groot_port_;
+
+    // Groot2 监控
+    std::unique_ptr<BT::Groot2Publisher> publisher_groot2_;
 };
 
 int main(int argc, char **argv)

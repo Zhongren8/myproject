@@ -26,4 +26,15 @@
     # 设置为源码目录可实现修改后立即生效（开发模式）
     # 开发模式：bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/behaviors"
     # 生产模式：bt_xml_dir: ""
-    bt_xml_dir: ""
+    bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/behaviors"
+
+    # ========== Groot2 可视化监控 ==========
+    # 启用后可以用 Groot2 实时查看行为树执行状态
+    # 注意：需要 Groot2 PRO 版本才支持实时监控
+    # 使用方法：
+    #   1. 设置 groot_monitoring: true
+    #   2. 启动节点
+    #   3. 打开 Groot2，点击 "Monitor" -> "Connect"
+    #   4. 输入 localhost:1667（或自定义端口）连接
+    groot_monitoring: true
+    groot_port: 1667

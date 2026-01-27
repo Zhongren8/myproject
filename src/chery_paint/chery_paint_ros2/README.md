@@ -188,6 +188,159 @@ trajectory:
 
 ---
 
+## 🎨 Groot2 可视化
+
+本系统集成了 **Groot2** 实时行为树可视化支持，可在运行时监控行为树的执行状态。
+
+### ✨ 功能特性
+
+- 🔍 **实时监控**: 查看当前行为树节点的执行状态
+- 📊 **黑板数据**: 监控共享数据（MoveIt接口、节点状态等）
+- 🎯 **节点高亮**: 正在执行的节点高亮显示
+- 📝 **节点模型**: 自动导出节点定义供 Groot2 IDE 使用
+
+### 📦 前置要求
+
+需要安装 **Groot2 PRO** 版本（支持实时监控功能）：
+
+```bash
+# 下载安装包
+wget https://www.behaviortree.dev/groot
+
+# 或从官网下载
+# https://www.behaviortree.dev/groot
+```
+
+> **注意**: 免费版 Groot2 仅支持静态 XML 查看，实时监控需要 PRO 版本。
+
+### ⚙️ 启用 Groot2 监控
+
+编辑配置文件 [config/task_config.yaml](config/task_config.yaml)：
+
+```yaml
+# Groot2 实时监控配置
+groot_monitoring: true      # 启用/禁用监控
+groot_port: 1667           # 监控端口（默认1667）
+```
+
+### 🚀 使用步骤
+
+#### 1. 启动带监控的行为树节点
+
+```bash
+# 方式一：使用配置文件启动
+ros2 launch chery_paint_bring_up paint_system.launch.py
+
+# 方式二：命令行覆盖参数
+ros2 run chery_paint_ros2 paint_bt_node --ros-args \
+  -p groot_monitoring:=true \
+  -p groot_port:=1667
+```
+
+启动后会看到提示信息：
+```
+✓ Groot2监控已启动，端口: 1667
+  请在Groot2中连接到 localhost:1667
+```
+
+#### 2. 连接 Groot2
+
+1. 启动 Groot2 应用程序
+2. 点击 **"Connect"** 或 **"Monitor"**
+3. 输入连接信息：
+   - **Host**: `localhost`
+   - **Port**: `1667`
+4. 点击 **"Connect"**
+
+#### 3. 导入节点模型（可选）
+
+首次使用时，为获得完整的节点信息显示：
+
+1. 在 Groot2 中点击 **"Load TreeNodes Model"**
+2. 选择自动生成的模型文件：
+   ```
+   /home/xuhongwei/AUBO_i10/install/chery_paint_ros2/share/chery_paint_ros2/behaviors/tree_nodes_model.xml
+   ```
+
+此文件包含所有自定义行为节点的定义（输入/输出端口、描述等）。
+
+#### 4. 执行任务并监控
+
+```bash
+# 发送喷漆命令
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
+```
+
+在 Groot2 中将实时看到：
+- ✅ **SUCCESS**: 成功完成的节点（绿色）
+- ⏳ **RUNNING**: 正在执行的节点（黄色高亮）
+- ❌ **FAILURE**: 失败的节点（红色）
+- ⏸️ **IDLE**: 未执行的节点（灰色）
+
+### 🔧 高级配置
+
+#### 自定义监控端口
+
+如果端口 `1667` 被占用，可更改为其他端口：
+
+```yaml
+# config/task_config.yaml
+groot_port: 1668  # 使用自定义端口
+```
+
+或通过命令行：
+```bash
+ros2 run chery_paint_ros2 paint_bt_node --ros-args -p groot_port:=1668
+```
+
+#### 开发模式 vs 生产模式
+
+| 模式 | groot_monitoring | 说明 |
+|------|------------------|------|
+| **开发模式** | `true` | 启用实时监控，便于调试和验证行为树逻辑 |
+| **生产模式** | `false` | 禁用监控，减少网络开销，提升性能 |
+
+### 📊 可监控的信息
+
+通过 Groot2 可以看到：
+
+1. **树结构**: 完整的行为树层级关系
+2. **节点状态**: 每个节点的实时执行状态
+3. **黑板数据** (Blackboard):
+   - `moveit_interface`: MoveIt2接口对象
+   - `node`: ROS2节点对象
+4. **执行流程**: 节点执行顺序和路径
+
+### 🐛 故障排除
+
+#### Groot2 无法连接
+
+1. **检查端口**: 确保端口未被占用
+   ```bash
+   netstat -tuln | grep 1667
+   ```
+
+2. **检查监控是否启用**:
+   ```bash
+   ros2 param get /paint_bt_node groot_monitoring
+   # 应返回: Boolean value is: True
+   ```
+
+3. **检查防火墙**: 确保本地端口开放
+   ```bash
+   sudo ufw allow 1667/tcp
+   ```
+
+#### 节点显示为"Unknown"
+
+需要导入 `tree_nodes_model.xml` 节点模型文件（参见上面"导入节点模型"步骤）。
+
+#### 提示"Groot2 PRO required"
+
+实时监控功能需要 Groot2 PRO 版本，免费版仅支持静态 XML 查看。
+
+---
+
 ## 🔍 故障排除
 
 ### 1. 编译错误：找不到 behaviortree_cpp
