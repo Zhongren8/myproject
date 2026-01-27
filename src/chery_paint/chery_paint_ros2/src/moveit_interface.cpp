@@ -13,9 +13,11 @@ MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string
 
     RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
 
-    // 获取当前障碍物
-    auto known_objects = planning_scene_interface_.getKnownObjectNames();
-    RCLCPP_INFO(node_->get_logger(), "检测到 %zu 个障碍物", known_objects.size());
+    // 配置避障参数
+    configureCollisionAvoidance();
+
+    // 获取当前障碍物（刷新规划场景）
+    refreshPlanningScene();
 }
 
 bool MoveItInterface::moveToJointPosition(
@@ -28,6 +30,9 @@ bool MoveItInterface::moveToJointPosition(
         RCLCPP_ERROR(node_->get_logger(), "关节位置数量错误: 期望6个，实际%zu个", joint_positions.size());
         return false;
     }
+
+    // 线程安全保护
+    std::lock_guard<std::mutex> lock(moveit_mutex_);
 
     // 设置速度和加速度缩放因子
     move_group_->setMaxVelocityScalingFactor(velocity_scale);
@@ -62,6 +67,9 @@ bool MoveItInterface::executeCartesianPath(
         RCLCPP_ERROR(node_->get_logger(), "轨迹点为空");
         return false;
     }
+
+    // 线程安全保护
+    std::lock_guard<std::mutex> lock(moveit_mutex_);
 
     RCLCPP_INFO(node_->get_logger(), "开始执行笛卡尔轨迹（%zu个点，速度: %.3fm/s）",
                 waypoints.size(), cartesian_speed);
@@ -371,4 +379,56 @@ geometry_msgs::msg::Pose MoveItInterface::getCurrentPose()
 void MoveItInterface::updateCurrentState()
 {
     move_group_->setStartStateToCurrentState();
+}
+
+void MoveItInterface::configureCollisionAvoidance()
+{
+    // 启用碰撞检测
+    move_group_->setPlanningTime(10.0); // 增加规划时间以便找到避障路径
+
+    // 设置允许重新规划
+    move_group_->allowReplanning(true);
+
+    // 设置规划尝试次数
+    move_group_->setNumPlanningAttempts(10);
+
+    // 设置目标位置容差（适当放宽以便更容易找到避障路径）
+    move_group_->setGoalPositionTolerance(0.001);   // 1mm
+    move_group_->setGoalOrientationTolerance(0.01); // ~0.57度
+
+    // 设置工作空间边界（根据实际机器人工作空间调整）
+    move_group_->setWorkspace(-2.0, -2.0, -2.0, 2.0, 2.0, 2.0);
+
+    RCLCPP_INFO(node_->get_logger(), "✓ 避障参数配置完成");
+    RCLCPP_INFO(node_->get_logger(), "  - 规划时间: %.1fs", 10.0);
+    RCLCPP_INFO(node_->get_logger(), "  - 规划尝试次数: %d", 10);
+    RCLCPP_INFO(node_->get_logger(), "  - 位置容差: 1mm");
+    RCLCPP_INFO(node_->get_logger(), "  - 姿态容差: 0.01rad");
+}
+
+void MoveItInterface::refreshPlanningScene()
+{
+    // 获取当前场景中的所有障碍物
+    auto known_objects = planning_scene_interface_.getKnownObjectNames();
+
+    if (known_objects.empty())
+    {
+        RCLCPP_INFO(node_->get_logger(), "当前场景中没有障碍物");
+    }
+    else
+    {
+        RCLCPP_INFO(node_->get_logger(), "检测到 %zu 个障碍物:", known_objects.size());
+        for (const auto &obj_name : known_objects)
+        {
+            RCLCPP_INFO(node_->get_logger(), "  - %s", obj_name.c_str());
+        }
+
+        // 获取障碍物详细信息
+        auto objects = planning_scene_interface_.getObjects(known_objects);
+        for (const auto &[name, obj] : objects)
+        {
+            RCLCPP_INFO(node_->get_logger(), "    位置: [%.3f, %.3f, %.3f]",
+                        obj.pose.position.x, obj.pose.position.y, obj.pose.position.z);
+        }
+    }
 }

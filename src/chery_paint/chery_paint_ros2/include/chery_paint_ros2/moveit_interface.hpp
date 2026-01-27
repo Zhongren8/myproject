@@ -27,6 +27,7 @@
 #include <cmath>
 #include <algorithm>
 #include <numeric>
+#include <mutex>
 
 /**
  * @brief MoveIt2 运动接口封装类
@@ -102,6 +103,16 @@ public:
      */
     rclcpp::Node::SharedPtr getNode() { return node_; }
 
+    /**
+     * @brief 配置避障参数
+     */
+    void configureCollisionAvoidance();
+
+    /**
+     * @brief 刷新规划场景（重新获取障碍物信息）
+     */
+    void refreshPlanningScene();
+
 private:
     /**
      * @brief 规划带速度调制的笛卡尔轨迹
@@ -116,4 +127,7 @@ private:
     std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
     moveit::planning_interface::PlanningSceneInterface planning_scene_interface_;
     std::string group_name_;
+
+    // 线程安全保护
+    mutable std::mutex moveit_mutex_;
 };
