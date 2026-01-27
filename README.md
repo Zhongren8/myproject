@@ -45,14 +45,17 @@ ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 ### 运行喷漆系统（C++ 行为树）
 
 ```bash
-# 启动 MoveIt2 + 行为树喷漆节点
-ros2 launch chery_paint_bring_up paint_system.launch.py
+# 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2）
+ros2 launch chery_paint_bring_up system.launch.py
 
-# 新终端：发送喷漆命令
+# 终端2: 启动行为树喷漆节点
+ros2 launch chery_paint_bring_up bt_node.launch.py
+
+# 终端3: 发送喷漆命令
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
 
 # 启用 Groot2 实时监控（需 Groot2 PRO）
-ros2 run chery_paint_ros2 paint_bt_node --ros-args -p groot_monitoring:=true
+# 修改 config/task_config.yaml 中 groot_monitoring: true
 # 然后在 Groot2 中连接到 localhost:1667
 ```
 

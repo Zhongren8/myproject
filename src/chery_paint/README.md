@@ -33,16 +33,14 @@
 colcon build --packages-select chery_paint_msg chery_paint_ros2
 source install/setup.bash
 
-# 启动（方式一：一键启动）
-ros2 launch chery_paint_bring_up paint_system.launch.py
+# 启动（分步启动）
+# 终端1: 机器人控制环境
+ros2 launch chery_paint_bring_up system.launch.py
 
-# 启动（方式二：分步启动）
-# 终端1: MoveIt2
-ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
 # 终端2: 行为树节点
-ros2 launch chery_paint_bring_up paint_system.launch.py
+ros2 launch chery_paint_bring_up bt_node.launch.py
 
-# 发送命令
+# 终端3: 发送命令
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
 ```
 
@@ -122,44 +120,39 @@ source install/setup.bash
 
 ### 3. 启动系统
 
-#### 方式一：完整启动（推荐）
+**分步启动（必须按顺序）：**
 
 ```bash
-# 启动MoveIt2和喷漆节点
-ros2 launch chery_paint_bring_up paint_system.launch.py
-```
+# 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2 + RViz）
+ros2 launch chery_paint_bring_up system.launch.py
 
-#### 方式二：分步启动
-
-```bash
-# 终端1: 启动MoveIt2控制环境
-ros2 launch aubo_i10_moveit_control aubo_moveit_control.launch.py
-
-# 终端2: 启动喷漆节点
-ros2 launch chery_paint_bring_up paint_system.launch.py
+# 终端2: 启动喷漆行为树节点
+ros2 launch chery_paint_bring_up bt_node.launch.py
 ```
 
 ### 4. 发送控制命令
 
 ```bash
+# 终端3: 发送命令
+
 # 启动单次喷漆任务
-ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'paint'}"
 
 # 启动循环喷漆任务
-ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'paint_loop'}"
 
 # 复位到Home位姿
-ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'reset'}"
 
 # 执行测试任务
-ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'test'}"
 
 # 停止当前任务
-ros2 service call /pytrees_node/send_command chery_paint_msg/srv/SendCommand \
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'stop'}"
 ```
 

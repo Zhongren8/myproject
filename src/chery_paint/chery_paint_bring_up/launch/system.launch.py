@@ -275,11 +275,11 @@ def generate_launch_description():
         arguments=["0.0", "0.0", "0.0", "0.0", "0.0", "0.0", "world", "base_link"],
     )
 
-    # 场景设置节点（添加障碍物）
+    # 场景设置节点（添加障碍物）- 使用本包的moveit_scene_setup_node
     scene_setup_node = Node(
-        package="aubo_i10_moveit_control",
-        executable="scene_setup_node",
-        name="scene_setup_node",
+        package="chery_paint_ros2",
+        executable="moveit_scene_setup_node",
+        name="moveit_scene_setup_node",
         output="screen",
     )
 

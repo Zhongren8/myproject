@@ -15,6 +15,9 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(shape_msgs REQUIRED)
+find_package(moveit_msgs REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
 find_package(moveit_core REQUIRED)
 find_package(moveit_visual_tools REQUIRED)
@@ -74,6 +77,25 @@ ament_target_dependencies(paint_bt_node
 )
 
 # ============================================================================
+# 场景设置节点
+# ============================================================================
+add_executable(moveit_scene_setup_node
+  src/moveit_scene_setup_node.cpp
+)
+ament_target_dependencies(moveit_scene_setup_node
+  rclcpp
+  std_msgs
+  geometry_msgs
+  nav_msgs
+  shape_msgs
+  moveit_msgs
+  moveit_ros_planning_interface
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -82,7 +104,7 @@ install(TARGETS paint_behaviors
   RUNTIME DESTINATION bin
 )
 
-install(TARGETS paint_bt_node
+install(TARGETS paint_bt_node moveit_scene_setup_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
