@@ -32,7 +32,7 @@ using namespace arcs::aubo_sdk;
 struct TestConfig
 {
     double step_size = 10.0 * (M_PI / 180); // 阶跃幅值：10度（伺服模式建议较小幅值）
-    double servo_time = 0.01;               // 伺服周期：10ms（100Hz控制频率）
+    double servo_time = 0.02;               // 伺服周期：20ms（50Hz控制频率）
     double sample_rate = 200.0;             // 采样频率：200 Hz
     double test_duration = 3.0;             // 测试时长：3秒
     int test_joint = 0;                     // 测试关节编号（0表示第一个关节）
