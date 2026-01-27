@@ -56,64 +56,52 @@ bool MoveItInterface::moveToJointPosition(
     }
 }
 
-bool MoveItInterface::executeCartesianPath(
+double MoveItInterface::computeCartesianPath(
     const std::vector<geometry_msgs::msg::Pose> &waypoints,
-    double cartesian_speed,
-    bool enable_velocity_modulation,
-    int smooth_window)
+    moveit_msgs::msg::RobotTrajectory &trajectory,
+    double eef_step,
+    double jump_threshold)
 {
     if (waypoints.empty())
     {
-        RCLCPP_ERROR(node_->get_logger(), "轨迹点为空");
-        return false;
+        RCLCPP_ERROR(node_->get_logger(), "路径点为空");
+        return 0.0;
     }
 
     // 线程安全保护
     std::lock_guard<std::mutex> lock(moveit_mutex_);
 
-    RCLCPP_INFO(node_->get_logger(), "开始执行笛卡尔轨迹（%zu个点，速度: %.3fm/s）",
-                waypoints.size(), cartesian_speed);
+    // 设置起始状态为当前状态
+    move_group_->setStartStateToCurrentState();
 
-    moveit_msgs::msg::RobotTrajectory trajectory;
-    bool plan_success = false;
+    // 计算笛卡尔路径
+    double fraction = move_group_->computeCartesianPath(
+        waypoints, eef_step, jump_threshold, trajectory, true);
 
-    if (enable_velocity_modulation)
-    {
-        plan_success = planCartesianTrajectoryWithVelocityModulation(
-            waypoints, cartesian_speed, trajectory, smooth_window);
-    }
-    else
-    {
-        // 简单笛卡尔规划
-        move_group_->setStartStateToCurrentState();
-        double fraction = move_group_->computeCartesianPath(
-            waypoints, 0.01, 0.0, trajectory, true);
+    RCLCPP_INFO(node_->get_logger(), "笛卡尔路径规划完成度: %.1f%%", fraction * 100.0);
 
-        RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-        plan_success = (fraction >= 0.9);
-    }
+    return fraction;
+}
 
-    if (!plan_success)
-    {
-        RCLCPP_ERROR(node_->get_logger(), "笛卡尔轨迹规划失败");
-        return false;
-    }
+bool MoveItInterface::executeTrajectory(const moveit_msgs::msg::RobotTrajectory &trajectory)
+{
+    // 线程安全保护
+    std::lock_guard<std::mutex> lock(moveit_mutex_);
 
-    // 执行轨迹
-    moveit::planning_interface::MoveGroupInterface::Plan cart_plan;
-    cart_plan.trajectory_ = trajectory;
+    moveit::planning_interface::MoveGroupInterface::Plan plan;
+    plan.trajectory_ = trajectory;
 
     RCLCPP_INFO(node_->get_logger(), "开始执行轨迹...");
-    auto result = move_group_->execute(cart_plan);
+    auto result = move_group_->execute(plan);
 
     if (result == moveit::core::MoveItErrorCode::SUCCESS)
     {
-        RCLCPP_INFO(node_->get_logger(), "✓ 笛卡尔轨迹执行成功");
+        RCLCPP_INFO(node_->get_logger(), "✓ 轨迹执行成功");
         return true;
     }
     else
     {
-        RCLCPP_ERROR(node_->get_logger(), "✗ 笛卡尔轨迹执行失败，错误码: %d", result.val);
+        RCLCPP_ERROR(node_->get_logger(), "✗ 轨迹执行失败，错误码: %d", result.val);
         return false;
     }
 }
@@ -124,6 +112,9 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     moveit_msgs::msg::RobotTrajectory &trajectory,
     int smooth_window)
 {
+    // 线程安全保护
+    std::lock_guard<std::mutex> lock(moveit_mutex_);
+
     RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
                 waypoints.size(), desired_cart_vel);
 

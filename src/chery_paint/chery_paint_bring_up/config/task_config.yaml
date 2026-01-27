@@ -20,3 +20,10 @@
       home: [0.0, 30.0, 130.0, 15.0, 90.0, 0.0]
 
     trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"
+
+    # ========== 行为树配置 ==========
+    # 留空则使用安装目录（需要编译）
+    # 设置为源码目录可实现修改后立即生效（开发模式）
+    # 开发模式：bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/behaviors"
+    # 生产模式：bt_xml_dir: ""
+    bt_xml_dir: ""

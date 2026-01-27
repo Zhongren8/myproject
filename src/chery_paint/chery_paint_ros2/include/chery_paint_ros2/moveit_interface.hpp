@@ -62,17 +62,38 @@ public:
         double acceleration_scale = 0.1);
 
     /**
-     * @brief 执行笛卡尔路径
+     * @brief 计算笛卡尔路径（仅规划，不执行）
      * @param waypoints 路径点序列
-     * @param cartesian_speed 笛卡尔速度 (m/s)
-     * @param enable_velocity_modulation 是否启用速度调制（转弯减速）
+     * @param trajectory 输出的轨迹
+     * @param eef_step 末端步长 (m)
+     * @param jump_threshold 关节跳跃阈值
+     * @return 规划成功的路径比例 (0.0-1.0)
+     */
+    double computeCartesianPath(
+        const std::vector<geometry_msgs::msg::Pose> &waypoints,
+        moveit_msgs::msg::RobotTrajectory &trajectory,
+        double eef_step = 0.01,
+        double jump_threshold = 0.0);
+
+    /**
+     * @brief 执行已规划的轨迹
+     * @param trajectory 要执行的轨迹
+     * @return true 成功, false 失败
+     */
+    bool executeTrajectory(const moveit_msgs::msg::RobotTrajectory &trajectory);
+
+    /**
+     * @brief 规划带速度调制的笛卡尔轨迹
+     * @param waypoints 路径点序列
+     * @param desired_cart_vel 期望笛卡尔速度 (m/s)
+     * @param trajectory 输出的轨迹
      * @param smooth_window 平滑窗口大小
      * @return true 成功, false 失败
      */
-    bool executeCartesianPath(
+    bool planCartesianTrajectoryWithVelocityModulation(
         const std::vector<geometry_msgs::msg::Pose> &waypoints,
-        double cartesian_speed = 0.05,
-        bool enable_velocity_modulation = true,
+        double desired_cart_vel,
+        moveit_msgs::msg::RobotTrajectory &trajectory,
         int smooth_window = 40);
 
     /**
@@ -114,15 +135,6 @@ public:
     void refreshPlanningScene();
 
 private:
-    /**
-     * @brief 规划带速度调制的笛卡尔轨迹
-     */
-    bool planCartesianTrajectoryWithVelocityModulation(
-        const std::vector<geometry_msgs::msg::Pose> &waypoints,
-        double desired_cart_vel,
-        moveit_msgs::msg::RobotTrajectory &trajectory,
-        int smooth_window = 40);
-
     rclcpp::Node::SharedPtr node_;
     std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
     moveit::planning_interface::PlanningSceneInterface planning_scene_interface_;

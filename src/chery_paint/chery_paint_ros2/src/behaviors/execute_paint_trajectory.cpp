@@ -52,16 +52,28 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     waypoints_.push_back(exit_pose);
     RCLCPP_INFO(node->get_logger(), "[%s] 添加退出点，共%zu个轨迹点", name().c_str(), waypoints_.size());
 
+    // 规划轨迹（带速度调制）
+    moveit_msgs::msg::RobotTrajectory trajectory;
+    bool plan_success = moveit_interface->planCartesianTrajectoryWithVelocityModulation(
+        waypoints_,
+        0.05, // cartesian_speed: 0.05 m/s
+        trajectory,
+        40); // smooth_window
+
+    if (!plan_success)
+    {
+        RCLCPP_ERROR(node->get_logger(), "[%s] 轨迹规划失败", name().c_str());
+        return BT::NodeStatus::FAILURE;
+    }
+
+    RCLCPP_INFO(node->get_logger(), "[%s] 轨迹规划成功，开始执行...", name().c_str());
+
     // 启动异步执行
     execution_started_ = true;
     execution_future_ = std::async(std::launch::async,
-                                   [moveit_interface, this]()
+                                   [moveit_interface, trajectory]()
                                    {
-                                       return moveit_interface->executeCartesianPath(
-                                           waypoints_,
-                                           0.05, // cartesian_speed
-                                           true, // enable_velocity_modulation
-                                           40);  // smooth_window
+                                       return moveit_interface->executeTrajectory(trajectory);
                                    });
 
     return BT::NodeStatus::RUNNING;
@@ -69,6 +81,7 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
 
 BT::NodeStatus ExecutePaintTrajectory::onRunning()
 {
+    if (!execution_started_)
     {
         return BT::NodeStatus::FAILURE;
     }
