@@ -12,8 +12,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 from datetime import datetime
 
-# 设置中文字体
-plt.rcParams['font.sans-serif'] = ['SimHei', 'DejaVu Sans', 'Arial Unicode MS']
+# Use default English fonts
+plt.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Arial', 'sans-serif']
 plt.rcParams['axes.unicode_minus'] = False
 
 
@@ -37,16 +37,17 @@ def analyze_sine_tracking(df):
     
     # 基本统计
     error = df['actual_position'] - df['target_position']
+    error_abs = error.abs()
     
-    results['mean_error'] = error.mean()
-    results['std_error'] = error.std()
-    results['max_error'] = error.max()
-    results['min_error'] = error.min()
+    results['mean_error'] = error_abs.mean()
+    results['std_error'] = error_abs.std()
+    results['max_error'] = error_abs.max()
+    results['min_error'] = error_abs.min()
     results['rmse'] = np.sqrt((error ** 2).mean())
-    results['mae'] = np.abs(error).mean()
+    results['mae'] = error_abs.mean()
     
     # 跟踪误差的峰峰值
-    results['error_peak_to_peak'] = error.max() - error.min()
+    results['error_peak_to_peak'] = results['max_error'] - results['min_error']
     
     # 估算相位延迟（通过互相关）
     target = df['target_position'].values
@@ -85,112 +86,35 @@ def analyze_sine_tracking(df):
 
 def plot_sine_tracking(df, results, output_dir):
     """绘制正弦波跟踪分析图"""
-    fig, axes = plt.subplots(3, 2, figsize=(14, 12))
+    fig, axes = plt.subplots(2, 1, figsize=(12, 8))
     
     time = df['timestamp']
     target = df['target_position']
     actual = df['actual_position']
-    error = actual - target
+    error = (actual - target).abs()
     
-    # 1. 位置跟踪曲线（完整）
-    ax1 = axes[0, 0]
-    ax1.plot(time, target, 'b-', label='目标位置', linewidth=1.5, alpha=0.8)
-    ax1.plot(time, actual, 'r-', label='实际位置', linewidth=1.5, alpha=0.8)
-    ax1.set_xlabel('时间 (s)')
-    ax1.set_ylabel('位置 (度)')
-    ax1.set_title('正弦波跟踪曲线')
+    # 1. Sine Wave Tracking Curve
+    ax1 = axes[0]
+    ax1.plot(time, target, 'b-', label='Target Position', linewidth=1.5, alpha=0.8)
+    ax1.plot(time, actual, 'r-', label='Actual Position', linewidth=1.5, alpha=0.8)
+    ax1.set_xlabel('Time (s)')
+    ax1.set_ylabel('Position (deg)')
+    ax1.set_title('Sine Wave Tracking Curve')
     ax1.legend(loc='upper right')
     ax1.grid(True, alpha=0.3)
     
-    # 2. 位置跟踪曲线（局部放大，显示2个周期）
-    ax2 = axes[0, 1]
-    # 取中间部分的2个周期
-    total_time = time.max()
-    mid_start = total_time * 0.3
-    mid_end = total_time * 0.7
-    mask = (time >= mid_start) & (time <= mid_end)
-    
-    ax2.plot(time[mask], target[mask], 'b-', label='目标位置', linewidth=2)
-    ax2.plot(time[mask], actual[mask], 'r--', label='实际位置', linewidth=2)
-    ax2.set_xlabel('时间 (s)')
-    ax2.set_ylabel('位置 (度)')
-    ax2.set_title('跟踪曲线（局部放大）')
+    # 2. Tracking Error (Absolute Value)
+    ax2 = axes[1]
+    ax2.plot(time, error, 'g-', linewidth=1)
+    ax2.axhline(y=results['mean_error'], color='r', linestyle='--', 
+                label=f"Mean Error: {results['mean_error']:.4f} deg", alpha=0.8)
+    ax2.fill_between(time, 0, results['mean_error'], 
+                     alpha=0.2, color='red')
+    ax2.set_xlabel('Time (s)')
+    ax2.set_ylabel('Tracking Error (deg)')
+    ax2.set_title('Tracking Error (Absolute Value)')
     ax2.legend(loc='upper right')
     ax2.grid(True, alpha=0.3)
-    
-    # 3. 跟踪误差曲线
-    ax3 = axes[1, 0]
-    ax3.plot(time, error, 'g-', linewidth=1)
-    ax3.axhline(y=0, color='k', linestyle='--', alpha=0.5)
-    ax3.axhline(y=results['mean_error'], color='r', linestyle='--', 
-                label=f"平均误差: {results['mean_error']:.4f}°", alpha=0.8)
-    ax3.fill_between(time, results['mean_error'] - results['std_error'], 
-                     results['mean_error'] + results['std_error'], 
-                     alpha=0.2, color='red', label=f"标准差: ±{results['std_error']:.4f}°")
-    ax3.set_xlabel('时间 (s)')
-    ax3.set_ylabel('跟踪误差 (度)')
-    ax3.set_title('跟踪误差')
-    ax3.legend(loc='upper right')
-    ax3.grid(True, alpha=0.3)
-    
-    # 4. 误差分布直方图
-    ax4 = axes[1, 1]
-    ax4.hist(error, bins=50, density=True, alpha=0.7, color='green', edgecolor='black')
-    ax4.axvline(x=results['mean_error'], color='r', linestyle='--', 
-                label=f"均值: {results['mean_error']:.4f}°")
-    ax4.set_xlabel('跟踪误差 (度)')
-    ax4.set_ylabel('概率密度')
-    ax4.set_title('误差分布')
-    ax4.legend()
-    ax4.grid(True, alpha=0.3)
-    
-    # 5. 相位图（实际位置 vs 目标位置）
-    ax5 = axes[2, 0]
-    ax5.plot(target, actual, 'b-', linewidth=0.5, alpha=0.6)
-    # 理想跟踪线
-    min_val = min(target.min(), actual.min())
-    max_val = max(target.max(), actual.max())
-    ax5.plot([min_val, max_val], [min_val, max_val], 'r--', 
-             label='理想跟踪', linewidth=2)
-    ax5.set_xlabel('目标位置 (度)')
-    ax5.set_ylabel('实际位置 (度)')
-    ax5.set_title('相位图（Lissajous图）')
-    ax5.legend()
-    ax5.grid(True, alpha=0.3)
-    ax5.axis('equal')
-    
-    # 6. 性能指标文本
-    ax6 = axes[2, 1]
-    ax6.axis('off')
-    
-    text_content = f"""
-╔══════════════════════════════════════════╗
-║       正弦波伺服跟踪性能分析报告         ║
-╠══════════════════════════════════════════╣
-║  基本信息                                ║
-║  ├─ 测试时长: {results['test_duration']:.2f} 秒
-║  ├─ 采样点数: {results['sample_count']}
-║  └─ 目标幅值: {results['target_amplitude']:.2f}°
-║                                          ║
-║  跟踪误差分析                            ║
-║  ├─ 平均误差: {results['mean_error']:.4f}°
-║  ├─ 误差标准差: {results['std_error']:.4f}°
-║  ├─ 最大误差: {results['max_error']:.4f}°
-║  ├─ 最小误差: {results['min_error']:.4f}°
-║  ├─ 误差峰峰值: {results['error_peak_to_peak']:.4f}°
-║  ├─ RMSE: {results['rmse']:.4f}°
-║  └─ MAE: {results['mae']:.4f}°
-║                                          ║
-║  动态响应分析                            ║
-║  ├─ 相位延迟: {results['phase_delay_time']*1000:.2f} ms
-║  ├─ 幅值比: {results['amplitude_ratio']:.4f}
-║  └─ 实际幅值: {results['actual_amplitude']:.2f}°
-╚══════════════════════════════════════════╝
-    """
-    
-    ax6.text(0.05, 0.95, text_content, transform=ax6.transAxes, 
-             fontsize=10, verticalalignment='top', fontfamily='monospace',
-             bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
     
     plt.tight_layout()
     

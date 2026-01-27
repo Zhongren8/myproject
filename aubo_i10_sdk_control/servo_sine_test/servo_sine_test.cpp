@@ -52,10 +52,7 @@ struct DataRecord
 // 全局变量
 std::vector<DataRecord> g_data_records; // 数据记录
 std::mutex g_data_mutex;                // 数据互斥锁
-std::atomic<bool> g_sampling(false);    // 采样标志
 std::string g_output_dir;               // 输出目录路径
-double g_target_position = 0.0;         // 当前目标位置
-std::mutex g_target_mutex;              // 目标位置互斥锁
 
 // 创建目录（递归）
 bool createDirectory(const std::string &path)
@@ -111,47 +108,6 @@ std::vector<double> getInitialJointPositions(RobotInterfacePtr robot_interface)
     return robot_interface->getRobotState()->getJointPositions();
 }
 
-// 位置采样线程
-void positionSamplingThread(RobotInterfacePtr robot_interface, const TestConfig &config)
-{
-    auto start_time = std::chrono::high_resolution_clock::now();
-    double dt = 1.0 / config.sample_rate;
-
-    std::cout << "位置采样线程已启动，采样频率: " << config.sample_rate << " Hz" << std::endl;
-
-    while (g_sampling)
-    {
-        auto current_time = std::chrono::high_resolution_clock::now();
-        double elapsed = std::chrono::duration<double>(current_time - start_time).count();
-
-        // 读取当前关节位置
-        std::vector<double> all_positions = robot_interface->getRobotState()->getJointPositions();
-        double actual_position = all_positions[config.test_joint];
-
-        // 获取当前目标位置
-        double target_position;
-        {
-            std::lock_guard<std::mutex> lock(g_target_mutex);
-            target_position = g_target_position;
-        }
-
-        // 记录采样数据
-        {
-            std::lock_guard<std::mutex> lock(g_data_mutex);
-            DataRecord record;
-            record.timestamp = elapsed;
-            record.target_position = target_position;
-            record.actual_position = actual_position;
-            g_data_records.push_back(record);
-        }
-
-        // 控制采样频率
-        std::this_thread::sleep_for(std::chrono::duration<double>(dt));
-    }
-
-    std::cout << "位置采样线程已停止" << std::endl;
-}
-
 // 执行正弦波伺服测试
 int performServoSineTest(RobotInterfacePtr robot_interface, const TestConfig &config)
 {
@@ -188,18 +144,6 @@ int performServoSineTest(RobotInterfacePtr robot_interface, const TestConfig &co
               << ", " << ((center_position + config.amplitude) * 180 / M_PI) << "] 度\n"
               << std::endl;
 
-    // 设置初始目标位置
-    {
-        std::lock_guard<std::mutex> lock(g_target_mutex);
-        g_target_position = center_position;
-    }
-
-    // 清空数据记录
-    {
-        std::lock_guard<std::mutex> lock(g_data_mutex);
-        g_data_records.clear();
-    }
-
     // 开启伺服模式 (使用新API: 2-透传模式，直接控制电机)
     std::cout << "开启透传伺服模式..." << std::endl;
     int ret = robot_interface->getMotionControl()->setServoModeSelect(2);
@@ -221,69 +165,96 @@ int performServoSineTest(RobotInterfacePtr robot_interface, const TestConfig &co
     }
     std::cout << "伺服模式已开启" << std::endl;
 
-    // 启动采样线程
-    g_sampling = true;
-    std::thread sampling_thread(positionSamplingThread, robot_interface, config);
-
-    // 短暂延时确保采样开始
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    std::cout << "开始正弦波运动..." << std::endl;
+    std::cout << "开始正弦波运动（单线程：采样" << config.sample_rate << "Hz + 控制" << (1.0 / config.servo_time) << "Hz）..." << std::endl;
     auto start_time = std::chrono::high_resolution_clock::now();
 
-    // 伺服控制循环
-    std::cout << "伺服控制中";
+    // 单线程主循环：同时处理采样和控制
+    std::cout << "运行中";
     int servo_count = 0;
+    int sample_count = 0;
     std::vector<double> target_positions = center_positions;
 
-    while (true)
+    double sample_dt = 1.0 / config.sample_rate; // 采样周期：5ms (200Hz)
+    double servo_dt = config.servo_time;         // 控制周期：20ms (50Hz)
+    double next_servo_time = servo_dt;           // 下一次发送控制指令的时间
+
+    try
     {
-        auto current_time = std::chrono::high_resolution_clock::now();
-        double elapsed = std::chrono::duration<double>(current_time - start_time).count();
-
-        if (elapsed >= config.test_duration)
+        while (true)
         {
-            break;
+            auto current_time = std::chrono::high_resolution_clock::now();
+            double elapsed = std::chrono::duration<double>(current_time - start_time).count();
+
+            if (elapsed >= config.test_duration)
+            {
+                break;
+            }
+
+            // 读取当前实际位置
+            std::vector<double> current_positions = robot_interface->getRobotState()->getJointPositions();
+            double current_actual_position = current_positions.at(config.test_joint);
+
+            // 计算正弦波目标位置: center + amplitude * sin(2*PI*frequency*t)
+            double sine_offset = config.amplitude * std::sin(2.0 * M_PI * config.frequency * elapsed);
+            double target_joint_position = center_position + sine_offset;
+
+            // 记录采样数据（每次循环都采样）
+            {
+                std::lock_guard<std::mutex> lock(g_data_mutex);
+                DataRecord record;
+                record.timestamp = elapsed;
+                record.target_position = target_joint_position;
+                record.actual_position = current_actual_position;
+                g_data_records.push_back(record);
+                sample_count++;
+            }
+
+            // 判断是否需要发送控制指令（按控制频率）
+            if (elapsed >= next_servo_time)
+            {
+                // 更新目标位置数组
+                target_positions.at(config.test_joint) = target_joint_position;
+
+                // 发送伺服指令
+                ret = robot_interface->getMotionControl()->servoJoint(
+                    target_positions,
+                    0.0,                   // a: 加速度（目前不可用）
+                    0.0,                   // v: 速度（目前不可用）
+                    config.servo_time,     // t: 运行时间
+                    config.lookahead_time, // lookahead_time: 前瞻时间
+                    config.gain);          // gain: 比例增益
+
+                if (ret != 0 && ret != 2 && ret != 3) // 2=队列满, 3=忙
+                {
+                    std::cerr << "\nservoJoint 返回错误码: " << ret << std::endl;
+                }
+
+                servo_count++;
+                next_servo_time += servo_dt; // 更新下一次控制时间
+
+                if (servo_count % 10 == 0)
+                {
+                    std::cout << "." << std::flush;
+                }
+            }
+
+            // 按采样频率等待
+            std::this_thread::sleep_for(std::chrono::duration<double>(sample_dt));
         }
-
-        // 计算正弦波目标位置: center + amplitude * sin(2*PI*frequency*t)
-        double sine_offset = config.amplitude * std::sin(2.0 * M_PI * config.frequency * elapsed);
-        double target_joint_position = center_position + sine_offset;
-
-        // 更新目标位置（用于采样记录）
-        {
-            std::lock_guard<std::mutex> lock(g_target_mutex);
-            g_target_position = target_joint_position;
-        }
-
-        // 更新目标位置数组
-        target_positions[config.test_joint] = target_joint_position;
-
-        // 发送伺服指令
-        ret = robot_interface->getMotionControl()->servoJoint(
-            target_positions,
-            0.0,                   // a: 加速度（目前不可用）
-            0.0,                   // v: 速度（目前不可用）
-            config.servo_time,     // t: 运行时间
-            config.lookahead_time, // lookahead_time: 前瞻时间
-            config.gain);          // gain: 比例增益
-
-        if (ret != 0 && ret != 2 && ret != 3) // 2=队列满, 3=忙
-        {
-            std::cerr << "\nservoJoint 返回错误码: " << ret << std::endl;
-        }
-
-        servo_count++;
-        if (servo_count % 200 == 0)
-        {
-            std::cout << "." << std::flush;
-        }
-
-        // 伺服周期等待
-        std::this_thread::sleep_for(std::chrono::duration<double>(config.servo_time));
+    }
+    catch (const std::exception &e)
+    {
+        std::cerr << "\n[主循环异常] " << e.what() << std::endl;
+        return -2;
+    }
+    catch (...)
+    {
+        std::cerr << "\n[主循环未知异常]" << std::endl;
+        return -2;
     }
 
     std::cout << "\n伺服指令发送次数: " << servo_count << std::endl;
+    std::cout << "采样数据点数: " << sample_count << std::endl;
 
     // 等待机械臂稳定
     std::cout << "等待机械臂稳定..." << std::endl;
@@ -292,13 +263,6 @@ int performServoSineTest(RobotInterfacePtr robot_interface, const TestConfig &co
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     std::cout << "机械臂已稳定" << std::endl;
-
-    // 停止采样线程
-    g_sampling = false;
-    if (sampling_thread.joinable())
-    {
-        sampling_thread.join();
-    }
 
     // 关闭伺服模式 (使用新API: 0-退出伺服模式)
     std::cout << "关闭伺服模式..." << std::endl;
@@ -316,8 +280,6 @@ int performServoSineTest(RobotInterfacePtr robot_interface, const TestConfig &co
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     std::cout << "伺服模式已关闭" << std::endl;
-
-    std::cout << "采集数据点数: " << g_data_records.size() << std::endl;
 
     return 0;
 }
@@ -357,6 +319,13 @@ int main(int argc, char **argv)
 
     if (argc >= 2)
         config.test_joint = std::atoi(argv[1]) - 1; // 用户输入1-6，内部使用0-5
+
+    // 校验关节号范围，防止越界
+    if (config.test_joint < 0 || config.test_joint >= 6)
+    {
+        std::cerr << "[错误] 关节号参数越界：有效范围为1-6，实际输入为 " << (config.test_joint + 1) << std::endl;
+        return -1;
+    }
     if (argc >= 3)
         config.amplitude = std::atof(argv[2]) * (M_PI / 180); // 转换为弧度
     if (argc >= 4)
