@@ -3,9 +3,9 @@
     <BehaviorTree ID="TestTask">
         <Sequence>
             <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
-            <Delay delay_seconds="2.0"/>
+            <WaitSeconds delay_seconds="2.0"/>
             <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
-            <Delay delay_seconds="2.0"/>
+            <WaitSeconds delay_seconds="2.0"/>
             <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
         </Sequence>
     </BehaviorTree>

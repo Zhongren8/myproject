@@ -13,6 +13,26 @@ MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string
 
     RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
 
+    // 等待CurrentStateMonitor就绪（最多等待10秒）
+    RCLCPP_INFO(node_->get_logger(), "等待机器人状态监控器就绪...");
+    auto start_time = std::chrono::steady_clock::now();
+    while (!move_group_->getCurrentState() &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() < 10.0)
+    {
+        RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+                             "等待joint_states数据...");
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    if (move_group_->getCurrentState())
+    {
+        RCLCPP_INFO(node_->get_logger(), "✓ 机器人状态监控器就绪");
+    }
+    else
+    {
+        RCLCPP_ERROR(node_->get_logger(), "✗ 无法获取机器人状态，请检查joint_states话题");
+    }
+
     // 配置避障参数
     configureCollisionAvoidance();
 

@@ -38,14 +38,17 @@ class PaintBTNode : public rclcpp::Node
 {
 public:
     PaintBTNode()
-        : Node("paint_bt_node", rclcpp::NodeOptions().automatically_declare_parameters_from_overrides(true)), running_(false), loop_mode_(false), stop_requested_(false)
+        : Node("paint_bt_node"), running_(false), loop_mode_(false), stop_requested_(false)
     {
         RCLCPP_INFO(get_logger(), "============================================================");
         RCLCPP_INFO(get_logger(), "AUBO i10 C++ 行为树喷漆节点启动中...");
         RCLCPP_INFO(get_logger(), "============================================================");
 
-        // 声明参数
+        // 声明参数（带默认值）
         declareParameters();
+
+        // 初始化行为树工厂（必须在loadConfig之前）
+        registerBehaviors(factory_);
 
         // 加载配置
         loadConfig();
@@ -57,9 +60,6 @@ public:
 
         // 创建状态发布器
         status_publisher_ = create_publisher<std_msgs::msg::String>("/paint_status", 10);
-
-        // 初始化行为树工厂
-        registerBehaviors(factory_);
 
         RCLCPP_INFO(get_logger(), "✓ 喷漆节点初始化完成");
         RCLCPP_INFO(get_logger(), "等待命令... (调用 ~/send_command 服务)");
@@ -83,86 +83,103 @@ public:
 
         // 导出TreeNodesModel供Groot2使用
         exportTreeNodesModel();
+
+        // 启动行为树tick定时器（20Hz）
+        tick_timer_ = create_wall_timer(
+            std::chrono::milliseconds(50), // 50ms = 20Hz
+            std::bind(&PaintBTNode::tickBehaviorTree, this));
     }
 
     /**
-     * @brief 运行行为树主循环
+     * @brief 行为树tick回调（定时器版本，解决死锁问题）
      */
-    void run()
+    void tickBehaviorTree()
     {
-        rclcpp::Rate rate(20); // 20Hz tick 频率
+        std::lock_guard<std::mutex> lock(tree_mutex_);
 
-        while (rclcpp::ok())
+        if (tree_ && running_)
         {
-            std::lock_guard<std::mutex> lock(tree_mutex_);
-
-            if (tree_ && running_)
+            // 检查停止请求
+            if (stop_requested_)
             {
-                // 检查停止请求
-                if (stop_requested_)
+                RCLCPP_WARN(get_logger(), "⏹ 收到停止请求，中止当前任务");
+                tree_->haltTree();
+                tree_.reset();
+                publisher_groot2_.reset();
+                running_ = false;
+                stop_requested_ = false;
+                loop_mode_ = false;
+                publishStatus("stopped");
+                return;
+            }
+
+            // Tick 行为树
+            BT::NodeStatus status = tree_->tickOnce();
+
+            if (status == BT::NodeStatus::SUCCESS)
+            {
+                RCLCPP_INFO(get_logger(), "✓ 任务执行成功");
+
+                if (loop_mode_)
                 {
-                    RCLCPP_WARN(get_logger(), "⏹ 收到停止请求，中止当前任务");
-                    tree_->haltTree();
+                    // 循环模式：重新创建树
+                    RCLCPP_INFO(get_logger(), "🔄 循环模式 - 重新执行任务...");
+                    tree_ = std::make_unique<BT::Tree>(factory_.createTree(current_tree_name_, blackboard_));
+
+                    // 重新附加Groot2 publisher
+                    if (groot_monitoring_)
+                    {
+                        publisher_groot2_ = std::make_unique<BT::Groot2Publisher>(*tree_, groot_port_);
+                    }
+                }
+                else
+                {
                     tree_.reset();
                     publisher_groot2_.reset();
                     running_ = false;
-                    stop_requested_ = false;
-                    loop_mode_ = false;
-                    publishStatus("stopped");
-                    continue;
-                }
-
-                // Tick 行为树
-                BT::NodeStatus status = tree_->tickOnce();
-
-                if (status == BT::NodeStatus::SUCCESS)
-                {
-                    RCLCPP_INFO(get_logger(), "✓ 任务执行成功");
-
-                    if (loop_mode_)
-                    {
-                        // 循环模式：重新创建树
-                        RCLCPP_INFO(get_logger(), "🔄 循环模式 - 重新执行任务...");
-                        std::this_thread::sleep_for(std::chrono::seconds(1));
-                        tree_ = std::make_unique<BT::Tree>(factory_.createTree(current_tree_name_, blackboard_));
-
-                        // 重新附加Groot2 publisher
-                        if (groot_monitoring_)
-                        {
-                            publisher_groot2_ = std::make_unique<BT::Groot2Publisher>(*tree_, groot_port_);
-                        }
-                    }
-                    else
-                    {
-                        tree_.reset();
-                        running_ = false;
-                        publishStatus("completed");
-                    }
-                }
-                else if (status == BT::NodeStatus::FAILURE)
-                {
-                    RCLCPP_ERROR(get_logger(), "✗ 任务执行失败");
-                    tree_.reset();
-                    running_ = false;
-                    loop_mode_ = false;
-                    publishStatus("failed");
+                    publishStatus("completed");
                 }
             }
-
-            rate.sleep();
+            else if (status == BT::NodeStatus::FAILURE)
+            {
+                RCLCPP_ERROR(get_logger(), "✗ 任务执行失败");
+                tree_.reset();
+                publisher_groot2_.reset();
+                running_ = false;
+                loop_mode_ = false;
+                publishStatus("failed");
+            }
         }
     }
 
 private:
     void declareParameters()
     {
-        // 轨迹配置
+        // ========== MoveIt2 配置 ==========
+        declare_parameter("moveit.group_name", "manipulator");
+        declare_parameter("moveit.base_link_name", "base_link");
+        declare_parameter("moveit.end_effector_name", "wrist3_Link");
+        declare_parameter("moveit.joint_names", std::vector<std::string>{
+                                                    "shoulder_joint", "upperArm_joint", "foreArm_joint",
+                                                    "wrist1_joint", "wrist2_joint", "wrist3_joint"});
+        declare_parameter("moveit.planner_id", "RRTConnectkConfigDefault");
+        declare_parameter("moveit.max_velocity", 1.0);
+        declare_parameter("moveit.max_acceleration", 1.0);
+
+        // ========== 预定义关节位姿 ==========
+        // 单位：度（系统会自动转换为弧度）
+        declare_parameter("joint_positions.pre_paint", std::vector<double>{0.0, 42.0, 120.0, 12.0, 92.0, 0.0});
+        declare_parameter("joint_positions.home", std::vector<double>{0.0, 30.0, 130.0, 15.0, 90.0, 0.0});
+
+        // ========== 轨迹文件路径 ==========
         declare_parameter("trajectory_file_path",
                           "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv");
-        // 行为树配置
-        declare_parameter("bt_xml_dir",
-                          "");
-        // Groot2监控配置
+
+        // ========== 行为树配置 ==========
+        // 空字符串表示使用安装目录
+        declare_parameter("bt_xml_dir", "");
+
+        // ========== Groot2监控配置 ==========
         declare_parameter("groot_monitoring", false);
         declare_parameter("groot_port", 1667);
     }
@@ -362,6 +379,7 @@ private:
     // ROS2 组件
     rclcpp::Service<chery_paint_msg::srv::SendCommand>::SharedPtr command_service_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_publisher_;
+    rclcpp::TimerBase::SharedPtr tick_timer_; // 行为树tick定时器
 
     // MoveIt2 接口
     MoveItInterface::Ptr moveit_interface_;
@@ -398,24 +416,14 @@ int main(int argc, char **argv)
     rclcpp::executors::MultiThreadedExecutor executor;
     executor.add_node(node);
 
-    // 在单独的线程中spin
-    std::thread spin_thread([&executor]()
-                            { executor.spin(); });
-
     // 等待一下让节点完成初始化
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // 初始化MoveIt2
+    // 初始化MoveIt2（这会启动定时器）
     node->initMoveIt();
 
-    // 运行行为树主循环
-    node->run();
-
-    executor.cancel();
-    if (spin_thread.joinable())
-    {
-        spin_thread.join();
-    }
+    // Spin（定时器会在executor线程池中运行，不会阻塞）
+    executor.spin();
 
     rclcpp::shutdown();
     return 0;

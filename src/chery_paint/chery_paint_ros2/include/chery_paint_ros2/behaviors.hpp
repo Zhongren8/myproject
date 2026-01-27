@@ -5,7 +5,7 @@
  * 包含三个核心行为：
  * 1. MoveToNamedPose - 移动到命名位姿
  * 2. ExecutePaintTrajectory - 执行喷漆轨迹
- * 3. DelayBehavior - 延时行为
+ * 3. DelayAction - 延时动作（XML中注册为WaitSeconds）
  */
 
 #pragma once
@@ -95,19 +95,19 @@ private:
 };
 
 // ============================================================================
-// 行为3: 延时行为
+// 行为3: 延时动作
 // ============================================================================
 
 /**
- * @brief 延时行为
+ * @brief 延时动作（注册为WaitSeconds避免与内置Delay冲突）
  *
  * 输入端口:
  *   - delay_seconds: 延时秒数
  */
-class DelayBehavior : public BT::StatefulActionNode
+class DelayAction : public BT::StatefulActionNode
 {
 public:
-    DelayBehavior(const std::string &name, const BT::NodeConfig &config);
+    DelayAction(const std::string &name, const BT::NodeConfig &config);
 
     static BT::PortsList providedPorts();
 

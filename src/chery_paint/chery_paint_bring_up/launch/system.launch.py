@@ -45,6 +45,13 @@ def load_yaml(package_name, file_path):
 
 
 def generate_launch_description():
+    # 加载系统配置文件
+    system_config = load_yaml("chery_paint_bring_up", "config/system_config.yaml")
+    if system_config is None:
+        robot_ip_default = "192.168.3.60"  # 备用默认值
+    else:
+        robot_ip_default = system_config.get("/**", {}).get("ros__parameters", {}).get("system", {}).get("robot_ip", "192.168.3.60")
+    
     # 声明参数
     declared_arguments = []
 
@@ -67,8 +74,8 @@ def generate_launch_description():
     declared_arguments.append(
         DeclareLaunchArgument(
             "robot_ip",
-            default_value="192.168.1.60",
-            description="实体机器人IP地址（已硬编码为192.168.1.60）",
+            default_value=robot_ip_default,
+            description="实体机器人IP地址（从config/system_config.yaml读取）",
         )
     )
 

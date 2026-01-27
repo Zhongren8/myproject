@@ -37,7 +37,8 @@ include_directories(include)
 add_library(paint_behaviors SHARED
   src/behaviors/move_to_named_pose.cpp
   src/behaviors/execute_paint_trajectory.cpp
-  src/behaviors/delay_behavior.cpp
+  src/behaviors/delay_action.cpp
+  src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
 )
 ament_target_dependencies(paint_behaviors

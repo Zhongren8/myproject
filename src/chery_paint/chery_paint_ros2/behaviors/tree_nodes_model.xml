@@ -1,0 +1,15 @@
+<root BTCPP_format="4">
+    <TreeNodesModel>
+        <Action ID="ExecutePaintTrajectory">
+            <input_port name="csv_file" type="std::string">CSV轨迹文件路径</input_port>
+        </Action>
+        <Action ID="MoveToNamedPose">
+            <input_port name="acceleration_scale" type="double" default="0.100000">加速度缩放因子</input_port>
+            <input_port name="velocity_scale" type="double" default="0.100000">速度缩放因子</input_port>
+            <input_port name="pose_name" type="std::string">目标位姿名称</input_port>
+        </Action>
+        <Action ID="WaitSeconds">
+            <input_port name="delay_seconds" type="double" default="1.000000">延时秒数</input_port>
+        </Action>
+    </TreeNodesModel>
+</root>
