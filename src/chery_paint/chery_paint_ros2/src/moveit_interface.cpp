@@ -147,10 +147,8 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     }
 
     // 转换为 RobotTrajectory 格式
-    // 使用之前通过 setStartStateToCurrentState() 设置的起始状态，不需要重新获取
-    robot_trajectory::RobotTrajectory rt(move_group_->getRobotModel(), group_name_);
-    moveit::core::RobotState start_state = move_group_->getJointValueTarget();
     // 从轨迹第一个点获取关节位置作为起始状态
+    robot_trajectory::RobotTrajectory rt(move_group_->getRobotModel(), group_name_);
     moveit::core::RobotState reference_state(move_group_->getRobotModel());
     reference_state.setToDefaultValues();
     if (!trajectory.joint_trajectory.points.empty()) {
@@ -181,7 +179,6 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     }
 
     double total_dist = cumulative_dist.back();
-    double total_time = total_dist / desired_cart_vel;
 
     RCLCPP_INFO(node_->get_logger(), "笛卡尔总距离: %.3fm", total_dist);
 
