@@ -30,6 +30,10 @@ bt_node.launch.py - AUBO i10 喷漆任务行为树节点启动文件
 - reset: 复位到Home位姿
 - test: 执行位姿测试任务（Home→PrePaint→Safe→Home）
 - stop: 停止当前任务
+
+【轨迹服务】
+轨迹服务节点会自动启动，提供 /get_paint_trajectory 服务。
+轨迹名称在 paint_task.xml 中配置。
 """
 
 from launch import LaunchDescription
@@ -137,6 +141,19 @@ def generate_launch_description():
         )
     }
     
+    # 轨迹服务节点
+    trajectory_server_node = Node(
+        package="chery_paint_ros2",
+        executable="trajectory_server_node",
+        name="trajectory_server_node",
+        output="screen",
+        parameters=[
+            task_config_file,
+            {"use_sim_time": LaunchConfiguration("use_sim_time")},
+        ],
+        emulate_tty=True,
+    )
+    
     # C++行为树节点
     paint_bt_node = Node(
         package="chery_paint_ros2",
@@ -157,5 +174,6 @@ def generate_launch_description():
     return LaunchDescription([
         use_sim_time_arg,
         aubo_type_arg,
+        trajectory_server_node,
         paint_bt_node,
     ])

@@ -1,6 +1,10 @@
 /**
  * @file execute_paint_trajectory.cpp
  * @brief 执行喷漆轨迹的行为实现
+ * 
+ * 支持两种方式获取轨迹：
+ * 1. 从黑板获取轨迹点（优先，通过 GetPaintTrajectory 行为获取）
+ * 2. 从CSV文件加载轨迹点（兼容旧方式）
  */
 
 #include "chery_paint_ros2/behaviors.hpp"
@@ -13,20 +17,13 @@ ExecutePaintTrajectory::ExecutePaintTrajectory(const std::string &name, const BT
 BT::PortsList ExecutePaintTrajectory::providedPorts()
 {
     return {
-        BT::InputPort<std::string>("csv_file", "CSV轨迹文件路径"),
+        BT::InputPort<std::vector<geometry_msgs::msg::Pose>>("waypoints", "轨迹点数组（从黑板获取，优先）"),
+        BT::InputPort<std::string>("csv_file", "", "CSV轨迹文件路径（备选）"),
     };
 }
 
 BT::NodeStatus ExecutePaintTrajectory::onStart()
 {
-    // 获取端口参数
-    auto csv_file = getInput<std::string>("csv_file");
-    if (!csv_file)
-    {
-        throw BT::RuntimeError("ExecutePaintTrajectory: 缺少必需参数 'csv_file'");
-    }
-    csv_file_ = csv_file.value();
-
     // 从黑板获取接口
     auto moveit_interface = config().blackboard->get<MoveItInterface::Ptr>("moveit_interface");
     auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
@@ -36,10 +33,35 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         throw BT::RuntimeError("ExecutePaintTrajectory: 黑板中缺少 moveit_interface 或 node");
     }
 
-    RCLCPP_INFO(node->get_logger(), "[%s] 加载轨迹文件: %s", name().c_str(), csv_file_.c_str());
-
-    // 加载轨迹
-    waypoints_ = moveit_interface->loadTrajectoryFromCSV(csv_file_);
+    waypoints_.clear();
+    
+    // 方式1：尝试从黑板获取轨迹点（优先）
+    auto waypoints_input = getInput<std::vector<geometry_msgs::msg::Pose>>("waypoints");
+    if (waypoints_input && !waypoints_input.value().empty())
+    {
+        waypoints_ = waypoints_input.value();
+        RCLCPP_INFO(node->get_logger(), "[%s] 从黑板获取轨迹，共 %zu 个点", 
+                    name().c_str(), waypoints_.size());
+    }
+    else
+    {
+        // 方式2：从CSV文件加载轨迹（兼容旧方式）
+        auto csv_file = getInput<std::string>("csv_file");
+        if (!csv_file || csv_file.value().empty())
+        {
+            RCLCPP_ERROR(node->get_logger(), 
+                        "[%s] 缺少轨迹数据：未提供 waypoints 或 csv_file", 
+                        name().c_str());
+            return BT::NodeStatus::FAILURE;
+        }
+        
+        csv_file_ = csv_file.value();
+        RCLCPP_INFO(node->get_logger(), "[%s] 从CSV文件加载轨迹: %s", 
+                    name().c_str(), csv_file_.c_str());
+        
+        waypoints_ = moveit_interface->loadTrajectoryFromCSV(csv_file_);
+    }
+    
     if (waypoints_.empty())
     {
         RCLCPP_ERROR(node->get_logger(), "[%s] 轨迹加载失败或为空", name().c_str());
@@ -50,7 +72,8 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     geometry_msgs::msg::Pose exit_pose = waypoints_.back();
     exit_pose.position.z += 0.1;
     waypoints_.push_back(exit_pose);
-    RCLCPP_INFO(node->get_logger(), "[%s] 添加退出点，共%zu个轨迹点", name().c_str(), waypoints_.size());
+    RCLCPP_INFO(node->get_logger(), "[%s] 添加退出点，共%zu个轨迹点", 
+                name().c_str(), waypoints_.size());
 
     // 规划轨迹（带速度调制）
     moveit_msgs::msg::RobotTrajectory trajectory;

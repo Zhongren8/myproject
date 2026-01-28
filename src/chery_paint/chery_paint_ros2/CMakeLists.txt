@@ -37,6 +37,7 @@ include_directories(include)
 add_library(paint_behaviors SHARED
   src/behaviors/move_to_named_pose.cpp
   src/behaviors/execute_paint_trajectory.cpp
+  src/behaviors/get_paint_trajectory.cpp
   src/behaviors/delay_action.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
@@ -53,6 +54,7 @@ ament_target_dependencies(paint_behaviors
   tf2_ros
   tf2_geometry_msgs
   behaviortree_cpp
+  chery_paint_msg
 )
 
 # ============================================================================
@@ -97,6 +99,21 @@ ament_target_dependencies(moveit_scene_setup_node
 )
 
 # ============================================================================
+# 轨迹服务节点
+# ============================================================================
+add_executable(trajectory_server_node
+  src/trajectory_server_node.cpp
+)
+ament_target_dependencies(trajectory_server_node
+  rclcpp
+  geometry_msgs
+  tf2
+  tf2_geometry_msgs
+  chery_paint_msg
+  ament_index_cpp
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -105,7 +122,7 @@ install(TARGETS paint_behaviors
   RUNTIME DESTINATION bin
 )
 
-install(TARGETS paint_bt_node moveit_scene_setup_node
+install(TARGETS paint_bt_node moveit_scene_setup_node trajectory_server_node
   DESTINATION lib/${PROJECT_NAME}
 )
 

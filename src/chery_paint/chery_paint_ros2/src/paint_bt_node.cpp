@@ -47,9 +47,6 @@ public:
         // 声明参数（带默认值）
         declareParameters();
 
-        // 初始化行为树工厂（必须在loadConfig之前）
-        registerBehaviors(factory_);
-
         // 加载配置
         loadConfig();
 
@@ -73,6 +70,10 @@ public:
     {
         auto shared_this = shared_from_this();
         moveit_interface_ = std::make_shared<MoveItInterface>(shared_this, "manipulator");
+
+        // 初始化行为树工厂（在获取 shared_this 之后）
+        // 使用新的注册函数，包括需要 node 参数的 GetPaintTrajectory
+        registerBehaviorsWithNode(factory_, shared_this);
 
         // 设置黑板变量
         blackboard_ = BT::Blackboard::create();
@@ -203,6 +204,7 @@ private:
         RCLCPP_INFO(get_logger(), "  行为树目录: %s", bt_xml_dir_.c_str());
         RCLCPP_INFO(get_logger(), "  Groot2监控: %s (端口:%d)",
                     groot_monitoring_ ? "已启用" : "未启用", groot_port_);
+        
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
             {"PaintTask", "paint_task.xml"},
@@ -303,6 +305,7 @@ private:
 
         // 创建任务
         std::string tree_name;
+        
         if (cmd == "paint")
         {
             tree_name = "PaintTask";
@@ -326,7 +329,8 @@ private:
         else
         {
             response->success = false;
-            response->message = "不支持的命令: " + cmd;
+            response->message = "不支持的命令: " + cmd + 
+                "\n支持的命令: paint, paint_loop, reset, test, stop";
             RCLCPP_ERROR(get_logger(), "不支持的命令: '%s'", cmd.c_str());
             return;
         }

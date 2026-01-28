@@ -19,7 +19,7 @@
       pre_paint: [-90.0, 42.0, 120.0, 12.0, 92.0, 0.0]
       home: [-90.0, 30.0, 130.0, 15.0, 90.0, 0.0]
 
-    trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_plus30cm.csv"
+    trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
 
     # ========== 行为树配置 ==========
     # 留空则使用安装目录（需要编译）

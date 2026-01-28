@@ -1,11 +1,37 @@
 <?xml version="1.0"?>
+<!--
+  paint_task.xml - 喷漆任务行为树
+  
+  流程：
+  1. 移动到预喷漆位姿
+  2. 等待1秒
+  3. 通过服务获取轨迹数据
+  4. 执行喷漆轨迹
+  5. 等待1秒
+  6. 返回Home位姿
+-->
 <root BTCPP_format="4">
     <BehaviorTree ID="PaintTask">
         <Sequence>
+            <!-- 1. 移动到预喷漆位姿 -->
             <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
+            
+            <!-- 2. 等待稳定 -->
             <WaitSeconds delay_seconds="1.0"/>
-            <ExecutePaintTrajectory csv_file="@{trajectory_file_path}"/>
+            
+            <!-- 3. 通过服务获取轨迹（输出到黑板的 paint_waypoints） -->
+            <GetPaintTrajectory 
+                trajectory_name="trajectory_radians_plus30cm" 
+                timeout="10.0"
+                waypoints="{paint_waypoints}"/>
+            
+            <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
+            <ExecutePaintTrajectory waypoints="{paint_waypoints}"/>
+            
+            <!-- 5. 等待稳定 -->
             <WaitSeconds delay_seconds="1.0"/>
+            
+            <!-- 6. 返回Home位姿 -->
             <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
         </Sequence>
     </BehaviorTree>

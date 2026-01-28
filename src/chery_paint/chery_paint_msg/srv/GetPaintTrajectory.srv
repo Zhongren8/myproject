@@ -1,0 +1,13 @@
+# GetPaintTrajectory.srv
+# 获取喷漆轨迹服务定义
+
+# 请求：轨迹名称（不含 .csv 后缀）
+# 例如：trajectory_radians, trajectory_radians_mirror
+string trajectory_name
+
+---
+
+# 响应
+bool success                              # 是否成功
+string message                            # 响应消息
+geometry_msgs/Pose[] waypoints            # 轨迹点数组（位姿列表）
