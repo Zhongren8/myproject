@@ -6,10 +6,10 @@
 - 🤖 支持 AUBO 全系列机械臂（i5/i7/i10/i20等）
 - 🎯 MoveIt2 高级运动规划（TRRT 算法）
 - 🧱 自动场景管理（桌面、墙壁障碍物）
-- � 精确速度控制（关节速度级别）
+- ⚡ 精确速度控制（关节速度级别）
 - 📊 实时可视化（RViz）
 - 📈 轨迹跟踪分析（位置与姿态误差分析）
-- 🌳 **C++ 行为树喷漆系统**（BehaviorTree.CPP + Groot2可视化）
+- 🌳 **C++ BehaviorTree.CPP 喷漆系统**（Groot2 可视化 + 多线程架构）
 
 ---
 
@@ -42,7 +42,7 @@ ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 ```
 
-### 运行喷漆系统（C++ 行为树）
+### 运行喷漆系统（C++ BehaviorTree.CPP 架构）
 
 ```bash
 # 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2）
@@ -54,12 +54,20 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 # 终端3: 发送喷漆命令
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
 
-# 启用 Groot2 实时监控（需 Groot2 PRO）
-# 修改 config/task_config.yaml 中 groot_monitoring: true
-# 然后在 Groot2 中连接到 localhost:1667
+# 可选：启用 Groot2 实时监控（需 Groot2 PRO）
+# 1. 修改 chery_paint_bring_up/config/task_config.yaml
+#    设置: groot_monitoring: true
+# 2. 重新启动 bt_node
+# 3. 在 Groot2 中连接到 localhost:1667
 ```
 
-详细文档：[src/chery_paint/chery_paint_ros2/README.md](src/chery_paint/chery_paint_ros2/README.md)
+**核心特性**:
+- 🚀 C++ BehaviorTree.CPP 实现（高性能）
+- 📊 Groot2 实时可视化监控
+- 🧵 MultiThreadedExecutor 多线程架构
+- 📁 XML 定义的行为树（易于修改）
+
+详细文档：[src/chery_paint/README.md](src/chery_paint/README.md)
 
 ---
 
@@ -176,21 +184,37 @@ AUBO_i10/
 │       │   └── aubo_i10.yaml                      # 机械臂配置
 │       └── CMakeLists.txt
 │
-│   └── chery_paint/                   # 🎨 行为树喷漆系统
+│   └── chery_paint/                   # 🎨 BehaviorTree.CPP 喷漆系统
 │       ├── chery_paint_ros2/          # C++ 行为树实现（核心）
 │       │   ├── src/
-│       │   │   ├── paint_bt_node.cpp              # 行为树管理节点
+│       │   │   ├── paint_bt_node.cpp              # 行为树管理节点（多线程）
 │       │   │   ├── moveit_interface.cpp           # MoveIt2 封装（线程安全）
+│       │   │   ├── moveit_scene_setup_node.cpp    # 场景设置
 │       │   │   └── behaviors/                     # 行为节点实现
-│       │   ├── behaviors/                         # 行为树 XML 定义
+│       │   │       ├── move_to_named_pose.cpp
+│       │   │       ├── execute_paint_trajectory.cpp
+│       │   │       ├── delay_action.cpp
+│       │   │       └── register_behaviors.cpp
+│       │   ├── include/chery_paint_ros2/
+│       │   │   ├── behaviors.hpp                  # 行为基类定义
+│       │   │   └── moveit_interface.hpp           # MoveIt2 接口类
+│       │   ├── behaviors/                         # XML 行为树定义
 │       │   │   ├── paint_task.xml                 # 喷漆任务
 │       │   │   ├── reset_task.xml                 # 复位任务
 │       │   │   ├── test_task.xml                  # 测试任务
 │       │   │   └── tree_nodes_model.xml           # Groot2 节点模型
-│       │   └── config/
-│       │       └── task_config.yaml               # 任务配置（含 Groot2 设置）
+│       │   ├── CMakeLists.txt
+│       │   └── package.xml
 │       ├── chery_paint_msg/           # 消息/服务定义
+│       │   └── srv/SendCommand.srv
 │       └── chery_paint_bring_up/      # 启动文件
+│           ├── launch/
+│           │   ├── system.launch.py               # 系统环境启动
+│           │   ├── bt_node.launch.py              # 行为树节点启动
+│           │   └── test_moveit_basic.launch.py
+│           └── config/
+│               ├── system_config.yaml             # 系统配置
+│               └── task_config.yaml               # 任务配置（含Groot2）
 │
 ├── trajectory/                        # 轨迹数据与分析
 │   ├── trajectory_radians.csv         # 645点原始轨迹（xyz-mm, rpy-rad）
@@ -516,11 +540,13 @@ colcon build
 
 ---
 
-**最后更新**: 2026年1月22日
+**最后更新**: 2026年1月28日
 
 **关键改进记录：**
-- 2026-01-22: 更新README，补充实验数据记录、分析工具详情和完整项目结构
-- 2026-01-19: 添加误差分布分析工具，完成多次镜像轨迹实验
-- 2026-01-16: 实现轨迹跟踪分析功能，记录位姿误差数据
-- 2026-01-14: 完成基础控制与轨迹跟随功能
-- 2026-01-12: 初始化项目，配置TRRT规划器和场景管理
+- 2026-01-28: ♻️ 重构喷漆系统为 C++ BehaviorTree.CPP 架构，添加 Groot2 支持和多线程设计
+- 2026-01-27: 🐛 修复 CurrentStateMonitor 问题（executor 启动顺序）、移除不必要的锁
+- 2026-01-22: 📝 更新README，补充实验数据记录、分析工具详情和完整项目结构
+- 2026-01-19: 📊 添加误差分布分析工具，完成多次镜像轨迹实验
+- 2026-01-16: 📈 实现轨迹跟踪分析功能，记录位姿误差数据
+- 2026-01-14: ✅ 完成基础控制与轨迹跟随功能
+- 2026-01-12: 🎯 初始化项目，配置TRRT规划器和场景管理

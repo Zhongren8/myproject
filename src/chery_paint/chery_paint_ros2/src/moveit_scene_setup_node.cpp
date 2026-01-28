@@ -150,7 +150,7 @@ private:
         shape_msgs::msg::SolidPrimitive primitive;
         primitive.type = primitive.BOX;
         primitive.dimensions.resize(3);
-        primitive.dimensions[primitive.BOX_X] = 1.0;  // 桌面宽度 1.0m (x方向)
+        primitive.dimensions[primitive.BOX_X] = 2.0;  // 桌面宽度 1.0m (x方向)
         primitive.dimensions[primitive.BOX_Y] = 2.0;  // 桌面长度 2.0m (y方向)
         primitive.dimensions[primitive.BOX_Z] = 0.05; // 桌面厚度 5cm
 
@@ -226,8 +226,8 @@ private:
                     {
                         ee_trajectory_path_.poses.push_back(current_pose_stamped);
 
-                        // 限制轨迹最多保留500个位姿
-                        if (ee_trajectory_path_.poses.size() > 500)
+                        // 限制轨迹最多保留5000个位姿
+                        if (ee_trajectory_path_.poses.size() > 5000)
                         {
                             ee_trajectory_path_.poses.erase(ee_trajectory_path_.poses.begin());
                         }
