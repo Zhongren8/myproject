@@ -8,7 +8,13 @@
 
 本系统采用 **C++ 行为树架构** (BehaviorTree.CPP) 实现 AUBO i10 机械臂的喷漆控制，直接调用 MoveIt2 原生接口，提供高性能、高精度的轨迹控制。
 
-### 📦 包组成
+### � 架构特点
+
+- **服务通信模式**: 轨迹服务器 (trajectory_server_node) 负责加载CSV轨迹，通过 GetPaintTrajectory 服务提供给行为树
+- **行为树客户端**: GetPaintTrajectory 行为节点调用服务，获取轨迹并存入黑板
+- **执行节点**: ExecutePaintTrajectory 从黑板获取轨迹并执行，支持可配置速度
+
+### �📦 包组成
 
 | 包名 | 类型 | 功能 |
 |------|------|------|
@@ -27,6 +33,8 @@
 - 📊 **可视化**: 支持 Groot2 实时监控（需 Groot2 PRO）
 - 📡 **服务接口**: SendCommand 服务控制
 - 🧵 **多线程架构**: MultiThreadedExecutor + 独立 MoveIt 线程
+- 🔌 **服务通信**: GetPaintTrajectory 服务提供轨迹数据
+- ⚡ **可配置速度**: cartesian_speed 参数支持动态调节
 
 ### 快速启动
 
@@ -59,16 +67,22 @@ chery_paint_ros2/
 │   │   - SendCommand 服务
 │   │   - Groot2 实时监控
 │   │
+│   ├── trajectory_server_node.cpp        # 轨迹服务器节点
+│   │   - 加载 CSV 轨迹文件
+│   │   - GetPaintTrajectory 服务
+│   │   - 轨迹数据缓存
+│   │
 │   ├── moveit_interface.cpp              # MoveIt2 封装接口
 │   │   - 线程安全设计
 │   │   - 命名位姿移动
-│   │   - CSV轨迹加载与执行
-│   │   - 速度控制
+│   │   - 笛卡尔轨迹规划与执行
+│   │   - 速度调制
 │   │
 │   ├── moveit_scene_setup_node.cpp       # 场景设置节点
 │   │
 │   └── behaviors/                        # 行为节点实现
 │       ├── move_to_named_pose.cpp        # 移动到命名位姿
+│       ├── get_paint_trajectory.cpp      # 轨迹服务客户端
 │       ├── execute_paint_trajectory.cpp  # 执行喷漆轨迹
 │       ├── delay_action.cpp              # 延时行为
 │       └── register_behaviors.cpp        # 行为注册工厂
@@ -185,16 +199,31 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 **文件**: `behaviors/paint_task.xml`
 
 ```xml
-<root main_tree_to_execute="PaintTask">
+<root BTCPP_format="4">
   <BehaviorTree ID="PaintTask">
-    <Sequence name="paint_sequence">
-      <MoveToNamedPose name="move_to_pre" pose_name="pre_paint"/>
-      <Delay name="stabilize" delay_seconds="1.0"/>
-      <ExecutePaintTrajectory name="execute_paint" 
-                             csv_file="{csv_file}" 
-                             cartesian_speed="0.05"/>
-      <Delay name="complete" delay_seconds="1.0"/>
-      <MoveToNamedPose name="move_to_home" pose_name="home"/>
+    <Sequence>
+      <!-- 1. 移动到预喷漆位姿 -->
+      <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
+      
+      <!-- 2. 等待稳定 -->
+      <WaitSeconds delay_seconds="1.0"/>
+      
+      <!-- 3. 通过服务获取轨迹（输出到黑板的 paint_waypoints） -->
+      <GetPaintTrajectory 
+          trajectory_name="trajectory_radians_plus30cm" 
+          timeout="10.0"
+          waypoints="{paint_waypoints}"/>
+      
+      <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
+      <ExecutePaintTrajectory 
+          waypoints="{paint_waypoints}"
+          cartesian_speed="0.05"/>
+      
+      <!-- 5. 等待稳定 -->
+      <WaitSeconds delay_seconds="1.0"/>
+      
+      <!-- 6. 返回Home位姿 -->
+      <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
     </Sequence>
   </BehaviorTree>
 </root>
@@ -204,10 +233,11 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 ```
 PaintTask (Sequence)
 ├── 1. MoveToNamedPose    - 移动到预喷漆位姿 (pre_paint)
-├── 2. Delay              - 延时1秒稳定
-├── 3. ExecutePaintTraj   - 执行喷漆轨迹跟随
-├── 4. Delay              - 延时1秒完成
-└── 5. MoveToNamedPose    - 移动到Home位姿
+├── 2. WaitSeconds        - 延时1秒稳定
+├── 3. GetPaintTrajectory - 通过服务获取轨迹数据
+├── 4. ExecutePaintTraj   - 执行喷漆轨迹跟随
+├── 5. WaitSeconds        - 延时1秒完成
+└── 6. MoveToNamedPose    - 移动到Home位姿
 ```
 
 ### 2. 复位任务 (reset)
@@ -251,44 +281,45 @@ TestTask (Sequence)
 
 **参数**:
 - `pose_name` (string): 位姿名称（home, pre_paint, safe_pose等）
+- `velocity_scale` (double): 速度缩放因子 (0.0-1.0)
+- `acceleration_scale` (double): 加速度缩放因子 (0.0-1.0)
 
 **实现**: `src/behaviors/move_to_named_pose.cpp`
 
-**关键代码**:
-```cpp
-class MoveToNamedPose : public BT::SyncActionNode {
-  BT::NodeStatus tick() override {
-    std::string pose_name;
-    getInput("pose_name", pose_name);
-    
-    if (moveit_interface_->moveToNamedPose(pose_name)) {
-      return BT::NodeStatus::SUCCESS;
-    }
-    return BT::NodeStatus::FAILURE;
-  }
-};
-```
+### 2. GetPaintTrajectory
 
-### 2. ExecutePaintTrajectory
-
-**功能**: 从CSV文件加载轨迹并执行笛卡尔路径跟随
+**功能**: 通过服务请求获取喷漆轨迹数据
 
 **参数**:
-- `csv_file` (string): CSV轨迹文件路径
+- `trajectory_name` (string): 轨迹名称（在 task_config.yaml 中配置）
+- `timeout` (double): 服务调用超时时间（秒）
+- `waypoints` (output): 输出的轨迹点数组（存入黑板）
+
+**实现**: `src/behaviors/get_paint_trajectory.cpp`
+
+**工作流程**:
+1. 调用 `/trajectory_server/get_paint_trajectory` 服务
+2. 服务器从配置的CSV文件加载轨迹
+3. 轨迹数据返回并存入黑板
+4. 后续行为从黑板读取轨迹
+
+### 3. ExecutePaintTrajectory
+
+**功能**: 从黑板获取轨迹并执行笛卡尔路径跟随
+
+**参数**:
+- `waypoints` (input): 轨迹点数组（从黑板获取）
 - `cartesian_speed` (double): 笛卡尔速度 (m/s)，默认0.05
 
 **实现**: `src/behaviors/execute_paint_trajectory.cpp`
 
-**CSV格式** (x,y,z,roll,pitch,yaw):
-```csv
-477.916742,-166.917097,272.791589,3.069469,-0.067424,0.036130
-479.916888,-166.844764,272.927245,3.068815,-0.067927,0.036168
-481.917033,-166.772447,273.062912,3.068160,-0.068429,0.036206
-```
-- xyz: 毫米（自动转换为米）
-- rpy: 弧度
+**关键功能**:
+- 笛卡尔路径规划
+- 速度调制（转弯减速）
+- 自动添加退出点（z轴+10cm）
+- 异步执行
 
-### 3. Delay
+### 4. WaitSeconds
 
 **功能**: 延时行为，用于位姿稳定或流程控制
 
@@ -325,10 +356,16 @@ class MoveToNamedPose : public BT::SyncActionNode {
 /**:
   ros__parameters:
     # 轨迹配置
-    trajectory:
-      csv_file: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv"
-      csv_file_mirror: "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_mirror.csv"
-      cartesian_speed: 0.05  # m/s
+    trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
+    
+    # 轨迹名称到文件的映射
+    trajectory_files:
+      trajectory_radians: "trajectory_radians.csv"
+      trajectory_radians_mirror: "trajectory_radians_mirror.csv"
+      trajectory_radians_plus30cm: "trajectory_radians_plus30cm.csv"
+      
+    # 默认轨迹参数
+    cartesian_speed: 0.05  # m/s
       
     # 行为树配置
     behavior_tree:
@@ -356,7 +393,7 @@ class MoveToNamedPose : public BT::SyncActionNode {
 
 ## 🔌 服务接口
 
-### SendCommand 服务
+### 1. SendCommand 服务
 
 **包**: `chery_paint_msg`
 
@@ -391,6 +428,33 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
 success: True
 message: "Command 'paint' accepted and executing."
 ```
+
+### 2. GetPaintTrajectory 服务
+
+**包**: `chery_paint_msg`
+
+**定义** (srv/GetPaintTrajectory.srv):
+```
+# 请求字段
+string trajectory_name    # 轨迹名称（在 task_config.yaml 中配置）
+
+---
+
+# 响应字段
+bool success              # 是否成功加载轨迹
+string message            # 响应消息
+geometry_msgs/Pose[] waypoints  # 轨迹点数组
+```
+
+**服务端**: `trajectory_server_node`
+- 从配置的CSV文件加载轨迹
+- 支持多个命名轨迹
+- 缓存已加载的轨迹
+
+**客户端**: `GetPaintTrajectory` 行为节点
+- 在行为树中调用服务
+- 将轨迹数据存入黑板
+- 支持超时配置
 
 ---
 
@@ -427,8 +491,8 @@ message: "Command 'paint' accepted and executing."
    BT::Tree tree = factory.createTreeFromFile(tree_file);
    
    // 设置黑板变量（全局参数）
-   tree.rootBlackboard()->set("csv_file", csv_file);
-   tree.rootBlackboard()->set("cartesian_speed", speed);
+   tree.rootBlackboard()->set("moveit_interface", moveit_interface_);
+   tree.rootBlackboard()->set("node", node_);
    ```
 
 3. **SendCommand 服务**:
@@ -441,6 +505,31 @@ message: "Command 'paint' accepted and executing."
    // 启用 Groot2 实时监控
    BT::PublisherZMQ publisher_zmq(tree, 10, 1667);
    ```
+
+### trajectory_server_node
+
+**节点**: `trajectory_server`  
+**包**: `chery_paint_ros2`  
+**文件**: `src/trajectory_server_node.cpp`
+
+#### 核心功能
+
+1. **轨迹文件管理**:
+   - 从 `task_config.yaml` 读取轨迹文件映射
+   - 支持多个命名轨迹
+   - CSV格式: x,y,z,roll,pitch,yaw（xyz为毫米，rpy为弧度）
+
+2. **GetPaintTrajectory 服务**:
+   ```cpp
+   // 提供轨迹获取服务
+   service_ = create_service<GetPaintTrajectory>(
+       "/trajectory_server/get_paint_trajectory",
+       callback);
+   ```
+
+3. **缓存机制**:
+   - 缓存已加载的轨迹，避免重复读取
+   - 支持动态更新轨迹配置
 
 ### MoveItInterface
 
@@ -461,30 +550,26 @@ message: "Command 'paint' accepted and executing."
 
 2. **命名位姿移动**:
    ```cpp
-   bool moveToNamedPose(const std::string& pose_name) {
-     move_group_->setNamedTarget(pose_name);
-     auto result = move_group_->move();
-     return result == MoveItErrorCode::SUCCESS;
-   }
+   bool moveToNamedPose(const std::string& pose_name,
+                       double velocity_scale = 0.1,
+                       double acceleration_scale = 0.1);
    ```
 
-3. **CSV轨迹执行**:
+3. **笛卡尔轨迹执行**:
    ```cpp
-   bool executePaintTrajectory(const std::string& csv_file, double speed) {
-     // 1. 加载 CSV
-     auto waypoints = loadCSVTrajectory(csv_file);
-     
-     // 2. 笛卡尔路径规划
-     moveit_msgs::msg::RobotTrajectory trajectory;
-     double fraction = move_group_->computeCartesianPath(
-       waypoints, 0.01, 0.0, trajectory);
-     
-     // 3. 速度调制
-     applyCartesianSpeed(trajectory, speed);
-     
-     // 4. 执行
-     return move_group_->execute(trajectory) == MoveItErrorCode::SUCCESS;
-   }
+   // 规划笛卡尔路径
+   double computeCartesianPath(
+       const std::vector<geometry_msgs::msg::Pose>& waypoints,
+       moveit_msgs::msg::RobotTrajectory& trajectory);
+   
+   // 应用速度调制
+   void applyTimeParameterization(
+       moveit_msgs::msg::RobotTrajectory& trajectory,
+       double cartesian_speed);
+   
+   // 执行轨迹
+   bool executeTrajectory(
+       const moveit_msgs::msg::RobotTrajectory& trajectory);
    ```
 
 ---
@@ -659,15 +744,18 @@ chery_paint/
 │   ├── CMakeLists.txt
 │   ├── package.xml
 │   └── srv/
-│       └── SendCommand.srv             # 命令服务定义
+│       ├── SendCommand.srv             # 命令服务定义
+│       └── GetPaintTrajectory.srv      # 轨迹服务定义
 │
 ├── chery_paint_ros2/                   # 核心功能包（C++）
 │   ├── src/
 │   │   ├── paint_bt_node.cpp           # 行为树管理节点
+│   │   ├── trajectory_server_node.cpp  # 轨迹服务器节点
 │   │   ├── moveit_interface.cpp        # MoveIt2 封装接口
 │   │   ├── moveit_scene_setup_node.cpp # 场景设置节点
 │   │   └── behaviors/                  # 行为节点实现
 │   │       ├── move_to_named_pose.cpp
+│   │       ├── get_paint_trajectory.cpp
 │   │       ├── execute_paint_trajectory.cpp
 │   │       ├── delay_action.cpp
 │   │       └── register_behaviors.cpp  # 行为注册工厂
@@ -685,11 +773,11 @@ chery_paint/
 └── chery_paint_bring_up/               # 启动文件包
     ├── launch/
     │   ├── system.launch.py            # 系统环境启动
-    │   ├── bt_node.launch.py           # 行为树节点启动
+    │   ├── bt_node.launch.py           # 行为树+轨迹服务节点启动
     │   └── test_moveit_basic.launch.py # MoveIt基础测试
     ├── config/
     │   ├── system_config.yaml          # 系统配置
-    │   └── task_config.yaml            # 任务配置
+    │   └── task_config.yaml            # 任务配置（轨迹映射）
     ├── CMakeLists.txt
     └── package.xml
 ```
@@ -812,17 +900,21 @@ pkill -9 paint_bt_node
 - ♻️ **XML定义**: 行为树使用 XML 定义，替代 Python 代码
 - 🧵 **多线程架构**: MultiThreadedExecutor + 独立 MoveIt 线程
 - 🛡️ **线程安全**: MoveGroupInterface 必须在 executor spin 后初始化
+- 🔌 **服务架构**: 实现 GetPaintTrajectory 服务通信模式
 
 #### 新增功能
 - ✅ **Groot2 支持**: 实时行为树可视化监控
 - ✅ **性能优化**: C++ 实现，显著提升执行效率
 - ✅ **配置分离**: system_config.yaml + task_config.yaml
 - ✅ **场景设置节点**: moveit_scene_setup_node.cpp
+- ✅ **轨迹服务器**: trajectory_server_node 提供轨迹数据
+- ✅ **可配置速度**: cartesian_speed 参数支持动态调节
 
 #### Bug修复
 - 🐛 修复 CurrentStateMonitor 不接收 joint_states 问题（executor 启动顺序）
 - 🐛 修复 `getCurrentState(timeout)` 导致的 10 秒延迟（改用 `setStartStateToCurrentState()`）
 - 🐛 移除不必要的 mutex 锁（行为树顺序执行）
+- 🐛 移除重复的 CSV 加载代码，采用服务模式
 
 #### 性能改进
 - ⚡ 轨迹规划时间：从 10+ 秒降至 0.28 秒
@@ -832,7 +924,6 @@ pkill -9 paint_bt_node
 #### 文件清理
 - 🗑️ 删除所有测试文件（test_qos.cpp, test_moveit_basic.cpp 等）
 - 🗑️ 删除 Python 相关依赖（py_trees, pymoveit2）
-- 📝 创建调试文档：`MoveIt2_BehaviorTree_Integration_Debug_Notes.md`
 
 ---
 
@@ -897,4 +988,6 @@ Apache-2.0 License
 - ✅ XML 行为树定义
 - ✅ 多线程 MoveIt2 集成
 - ✅ Groot2 实时监控
+- ✅ 服务通信架构（轨迹服务器 + 行为树客户端）
+- ✅ 可配置速度参数
 - ✅ 生产就绪，无测试代码

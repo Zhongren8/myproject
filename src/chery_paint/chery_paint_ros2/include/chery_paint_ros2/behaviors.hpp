@@ -109,18 +109,12 @@ private:
 /**
  * @brief 执行喷漆轨迹的行为
  *
- * 支持两种方式获取轨迹：
- * 1. 从黑板获取轨迹点（优先，通过 GetPaintTrajectory 行为获取）
- * 2. 从CSV文件加载轨迹点（兼容旧方式）
- * 
+ * 从黑板获取轨迹点（通过 GetPaintTrajectory 行为获取），
  * 规划笛卡尔路径并执行，支持速度调制（转弯减速）和退出点添加。
  *
  * 输入端口:
- *   - waypoints: 轨迹点数组（从黑板获取，优先级高）
- *   - csv_file: CSV轨迹文件路径（备选）
+ *   - waypoints: 轨迹点数组（从黑板获取）
  *   - cartesian_speed: 笛卡尔速度 (m/s)，默认0.05
- *   - enable_velocity_modulation: 是否启用速度调制，默认true
- *   - smooth_window: 平滑窗口大小，默认40
  *
  * 黑板变量:
  *   - moveit_interface: MoveItInterface::Ptr
@@ -138,7 +132,6 @@ public:
     void onHalted() override;
 
 private:
-    std::string csv_file_;
     std::vector<geometry_msgs::msg::Pose> waypoints_;
     bool execution_started_;
     std::future<bool> execution_future_;

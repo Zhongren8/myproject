@@ -48,7 +48,7 @@ ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 # 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2）
 ros2 launch chery_paint_bring_up system.launch.py
 
-# 终端2: 启动行为树喷漆节点
+# 终端2: 启动行为树喷漆节点（包含轨迹服务节点）
 ros2 launch chery_paint_bring_up bt_node.launch.py
 
 # 终端3: 发送喷漆命令
@@ -66,6 +66,8 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{
 - 📊 Groot2 实时可视化监控
 - 🧵 MultiThreadedExecutor 多线程架构
 - 📁 XML 定义的行为树（易于修改）
+- 🔌 服务通信架构（轨迹服务器 + 行为树客户端）
+- ⚡ 可配置速度参数（cartesian_speed）
 
 详细文档：[src/chery_paint/README.md](src/chery_paint/README.md)
 
@@ -190,8 +192,10 @@ AUBO_i10/
 │       │   │   ├── paint_bt_node.cpp              # 行为树管理节点（多线程）
 │       │   │   ├── moveit_interface.cpp           # MoveIt2 封装（线程安全）
 │       │   │   ├── moveit_scene_setup_node.cpp    # 场景设置
+│       │   │   ├── trajectory_server_node.cpp     # 轨迹服务器节点（加载CSV）
 │       │   │   └── behaviors/                     # 行为节点实现
 │       │   │       ├── move_to_named_pose.cpp
+│       │   │       ├── get_paint_trajectory.cpp   # 轨迹服务客户端
 │       │   │       ├── execute_paint_trajectory.cpp
 │       │   │       ├── delay_action.cpp
 │       │   │       └── register_behaviors.cpp
@@ -206,15 +210,17 @@ AUBO_i10/
 │       │   ├── CMakeLists.txt
 │       │   └── package.xml
 │       ├── chery_paint_msg/           # 消息/服务定义
-│       │   └── srv/SendCommand.srv
+│       │   └── srv/
+│       │       ├── SendCommand.srv                # 命令服务
+│       │       └── GetPaintTrajectory.srv         # 轨迹服务
 │       └── chery_paint_bring_up/      # 启动文件
 │           ├── launch/
 │           │   ├── system.launch.py               # 系统环境启动
-│           │   ├── bt_node.launch.py              # 行为树节点启动
+│           │   ├── bt_node.launch.py              # 行为树+轨迹服务节点启动
 │           │   └── test_moveit_basic.launch.py
 │           └── config/
 │               ├── system_config.yaml             # 系统配置
-│               └── task_config.yaml               # 任务配置（含Groot2）
+│               └── task_config.yaml               # 任务配置（轨迹路径+Groot2）
 │
 ├── trajectory/                        # 轨迹数据与分析
 │   ├── trajectory_radians.csv         # 645点原始轨迹（xyz-mm, rpy-rad）
@@ -543,6 +549,7 @@ colcon build
 **最后更新**: 2026年1月28日
 
 **关键改进记录：**
+- 2026-01-28: 🔌 实现服务通信架构（GetPaintTrajectory 服务），优化代码结构，添加可配置速度参数
 - 2026-01-28: ♻️ 重构喷漆系统为 C++ BehaviorTree.CPP 架构，添加 Groot2 支持和多线程设计
 - 2026-01-27: 🐛 修复 CurrentStateMonitor 问题（executor 启动顺序）、移除不必要的锁
 - 2026-01-22: 📝 更新README，补充实验数据记录、分析工具详情和完整项目结构

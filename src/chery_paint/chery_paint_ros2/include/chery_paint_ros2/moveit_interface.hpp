@@ -96,13 +96,6 @@ public:
         int smooth_window = 40);
 
     /**
-     * @brief 从CSV文件加载轨迹
-     * @param csv_path CSV文件路径 (格式: x,y,z,roll,pitch,yaw，单位: mm和弧度)
-     * @return 位姿数组
-     */
-    std::vector<geometry_msgs::msg::Pose> loadTrajectoryFromCSV(const std::string &csv_path);
-
-    /**
      * @brief 获取当前末端位姿
      * @return 当前末端位姿
      */
