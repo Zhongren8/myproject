@@ -412,18 +412,24 @@ int main(int argc, char **argv)
 
     auto node = std::make_shared<PaintBTNode>();
 
-    // 创建多线程executor
+    // 创建 executor 并添加节点（参考 trajectory_following.cpp）
     rclcpp::executors::MultiThreadedExecutor executor;
     executor.add_node(node);
+    
+    // 在创建 MoveGroupInterface 之前就启动 spin 线程
+    // 这样 MoveGroupInterface 的私有节点可以立即开始接收消息
+    std::thread spin_thread([&executor]() {
+        executor.spin();
+    });
 
-    // 等待一下让节点完成初始化
+    // 等待一下让 executor 开始运行
     std::this_thread::sleep_for(std::chrono::seconds(1));
 
-    // 初始化MoveIt2（这会启动定时器）
+    // 初始化 MoveIt2（这会创建 MoveGroupInterface 和定时器）
     node->initMoveIt();
 
-    // Spin（定时器会在executor线程池中运行，不会阻塞）
-    executor.spin();
+    // 等待 shutdown
+    spin_thread.join();
 
     rclcpp::shutdown();
     return 0;

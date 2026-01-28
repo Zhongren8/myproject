@@ -27,6 +27,7 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(chery_paint_msg REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
 # 头文件目录
 include_directories(include)
@@ -97,6 +98,26 @@ ament_target_dependencies(moveit_scene_setup_node
 )
 
 # ============================================================================
+# 测试节点
+# ============================================================================
+add_executable(test_qos
+  src/test_qos.cpp
+)
+ament_target_dependencies(test_qos
+  rclcpp
+  sensor_msgs
+)
+
+add_executable(test_moveit_basic
+  src/test_moveit_basic.cpp
+)
+ament_target_dependencies(test_moveit_basic
+  rclcpp
+  moveit_ros_planning_interface
+  sensor_msgs
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -105,7 +126,7 @@ install(TARGETS paint_behaviors
   RUNTIME DESTINATION bin
 )
 
-install(TARGETS paint_bt_node moveit_scene_setup_node
+install(TARGETS paint_bt_node moveit_scene_setup_node test_qos test_moveit_basic
   DESTINATION lib/${PROJECT_NAME}
 )
 

@@ -13,22 +13,28 @@ MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string
 
     RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
 
-    // 等待CurrentStateMonitor就绪（最多等待10秒）
+    // 等待CurrentStateMonitor就绪（最多等待5秒）
     RCLCPP_INFO(node_->get_logger(), "等待机器人状态监控器就绪...");
     auto start_time = std::chrono::steady_clock::now();
-    while (!move_group_->getCurrentState() &&
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() < 10.0)
+    bool state_received = false;
+    
+    while (!state_received &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() < 5.0)
     {
-        RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
+        // 使用短超时（1秒）快速检查状态
+        auto state = move_group_->getCurrentState(1.0);
+        if (state) {
+            state_received = true;
+            RCLCPP_INFO(node_->get_logger(), "✓ 机器人状态监控器就绪");
+            break;
+        }
+        
+        RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 1000,
                              "等待joint_states数据...");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
-    if (move_group_->getCurrentState())
-    {
-        RCLCPP_INFO(node_->get_logger(), "✓ 机器人状态监控器就绪");
-    }
-    else
+    if (!state_received)
     {
         RCLCPP_ERROR(node_->get_logger(), "✗ 无法获取机器人状态，请检查joint_states话题");
     }
@@ -50,9 +56,6 @@ bool MoveItInterface::moveToJointPosition(
         RCLCPP_ERROR(node_->get_logger(), "关节位置数量错误: 期望6个，实际%zu个", joint_positions.size());
         return false;
     }
-
-    // 线程安全保护
-    std::lock_guard<std::mutex> lock(moveit_mutex_);
 
     // 设置速度和加速度缩放因子
     move_group_->setMaxVelocityScalingFactor(velocity_scale);
@@ -88,10 +91,7 @@ double MoveItInterface::computeCartesianPath(
         return 0.0;
     }
 
-    // 线程安全保护
-    std::lock_guard<std::mutex> lock(moveit_mutex_);
-
-    // 设置起始状态为当前状态
+    // 使用当前缓存的状态作为起始状态
     move_group_->setStartStateToCurrentState();
 
     // 计算笛卡尔路径
@@ -105,9 +105,6 @@ double MoveItInterface::computeCartesianPath(
 
 bool MoveItInterface::executeTrajectory(const moveit_msgs::msg::RobotTrajectory &trajectory)
 {
-    // 线程安全保护
-    std::lock_guard<std::mutex> lock(moveit_mutex_);
-
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     plan.trajectory_ = trajectory;
 
@@ -132,12 +129,10 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     moveit_msgs::msg::RobotTrajectory &trajectory,
     int smooth_window)
 {
-    // 线程安全保护
-    std::lock_guard<std::mutex> lock(moveit_mutex_);
-
     RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
                 waypoints.size(), desired_cart_vel);
 
+    // 使用当前缓存的状态作为起始状态（与 trajectory_following.cpp 一致）
     move_group_->setStartStateToCurrentState();
 
     double fraction = move_group_->computeCartesianPath(
@@ -152,8 +147,19 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     }
 
     // 转换为 RobotTrajectory 格式
+    // 使用之前通过 setStartStateToCurrentState() 设置的起始状态，不需要重新获取
     robot_trajectory::RobotTrajectory rt(move_group_->getRobotModel(), group_name_);
-    rt.setRobotTrajectoryMsg(*move_group_->getCurrentState(), trajectory);
+    moveit::core::RobotState start_state = move_group_->getJointValueTarget();
+    // 从轨迹第一个点获取关节位置作为起始状态
+    moveit::core::RobotState reference_state(move_group_->getRobotModel());
+    reference_state.setToDefaultValues();
+    if (!trajectory.joint_trajectory.points.empty()) {
+        const auto& first_point = trajectory.joint_trajectory.points[0];
+        for (size_t i = 0; i < trajectory.joint_trajectory.joint_names.size() && i < first_point.positions.size(); ++i) {
+            reference_state.setJointPositions(trajectory.joint_trajectory.joint_names[i], &first_point.positions[i]);
+        }
+    }
+    rt.setRobotTrajectoryMsg(reference_state, trajectory);
 
     // ============ 恒定笛卡尔速度时间分配 ============
     std::vector<double> cumulative_dist;
@@ -389,6 +395,7 @@ geometry_msgs::msg::Pose MoveItInterface::getCurrentPose()
 
 void MoveItInterface::updateCurrentState()
 {
+    // 使用当前缓存的状态作为起始状态
     move_group_->setStartStateToCurrentState();
 }
 

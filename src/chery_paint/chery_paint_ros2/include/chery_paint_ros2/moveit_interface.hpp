@@ -27,7 +27,6 @@
 #include <cmath>
 #include <algorithm>
 #include <numeric>
-#include <mutex>
 
 /**
  * @brief MoveIt2 运动接口封装类
@@ -139,7 +138,4 @@ private:
     std::shared_ptr<moveit::planning_interface::MoveGroupInterface> move_group_;
     moveit::planning_interface::PlanningSceneInterface planning_scene_interface_;
     std::string group_name_;
-
-    // 线程安全保护
-    mutable std::mutex moveit_mutex_;
 };
