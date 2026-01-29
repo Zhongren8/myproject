@@ -22,3 +22,14 @@
       fy: 1727.4587
       cx: 655.8181
       cy: 516.6307
+      
+    # ========== 相机拍照节点配置 ==========
+    camera_capture:
+      # 最大拍照频率 (Hz)，实际频率受硬件限制
+      max_rate: 10.0
+      # 是否获取彩色图像（调用 /capture_color_image 服务）
+      enable_color_image: true
+      # 是否获取深度图像（调用 /capture_depth_map 服务）
+      enable_depth_map: true
+      # 是否获取纹理点云（调用 /capture_textured_point_cloud 服务）
+      enable_textured_point_cloud: true

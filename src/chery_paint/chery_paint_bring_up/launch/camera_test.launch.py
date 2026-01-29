@@ -38,8 +38,11 @@ def generate_launch_description():
     
     # 获取相机配置
     camera_config = {}
+    camera_capture_config = {}
     if system_config:
-        camera_config = system_config.get("/**", {}).get("ros__parameters", {}).get("camera", {})
+        params = system_config.get("/**", {}).get("ros__parameters", {})
+        camera_config = params.get("camera", {})
+        camera_capture_config = params.get("camera_capture", {})
     
     camera_ip_default = camera_config.get("camera_ip", "192.168.3.203")
     save_file_default = camera_config.get("save_file", False)
@@ -48,6 +51,12 @@ def generate_launch_description():
     fy_default = camera_config.get("fy", 0.0)
     cx_default = camera_config.get("cx", 0.0)
     cy_default = camera_config.get("cy", 0.0)
+    
+    # 获取拍照节点配置
+    max_rate_default = str(camera_capture_config.get("max_rate", 10.0))
+    enable_color_default = "true" if camera_capture_config.get("enable_color_image", True) else "false"
+    enable_depth_default = "true" if camera_capture_config.get("enable_depth_map", True) else "false"
+    enable_point_cloud_default = "true" if camera_capture_config.get("enable_textured_point_cloud", True) else "false"
     
     # 加载手眼标定结果
     handeye_config = load_yaml("chery_paint_bring_up", "config/handeye_result.yaml")
@@ -72,22 +81,22 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "max_rate",
-            default_value="10.0",
+            default_value=max_rate_default,
             description="相机最高拍照频率（Hz），阻塞式循环调用"
         ),
         DeclareLaunchArgument(
-            "enable_color",
-            default_value="true",
+            "enable_color_image",
+            default_value=enable_color_default,
             description="是否采集彩色图像"
         ),
         DeclareLaunchArgument(
-            "enable_depth",
-            default_value="true",
+            "enable_depth_map",
+            default_value=enable_depth_default,
             description="是否采集深度图"
         ),
         DeclareLaunchArgument(
-            "enable_point_cloud",
-            default_value="true",
+            "enable_textured_point_cloud",
+            default_value=enable_point_cloud_default,
             description="是否采集纹理点云"
         ),
     ]
@@ -95,9 +104,9 @@ def generate_launch_description():
     # 获取启动配置
     camera_ip = LaunchConfiguration("camera_ip")
     max_rate = LaunchConfiguration("max_rate")
-    enable_color = LaunchConfiguration("enable_color")
-    enable_depth = LaunchConfiguration("enable_depth")
-    enable_point_cloud = LaunchConfiguration("enable_point_cloud")
+    enable_color_image = LaunchConfiguration("enable_color_image")
+    enable_depth_map = LaunchConfiguration("enable_depth_map")
+    enable_textured_point_cloud = LaunchConfiguration("enable_textured_point_cloud")
     
     # 1. Mech-Eye 相机驱动节点
     camera_driver_node = Node(
@@ -124,9 +133,9 @@ def generate_launch_description():
         output="screen",
         parameters=[{
             "max_rate": max_rate,
-            "enable_color": enable_color,
-            "enable_depth": enable_depth,
-            "enable_point_cloud": enable_point_cloud,
+            "enable_color_image": enable_color_image,
+            "enable_depth_map": enable_depth_map,
+            "enable_textured_point_cloud": enable_textured_point_cloud,
         }]
     )
     

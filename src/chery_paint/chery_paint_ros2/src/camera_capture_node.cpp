@@ -18,17 +18,17 @@ class CameraCaptureNode : public rclcpp::Node
 public:
     CameraCaptureNode() : Node("camera_capture_node")
     {
-        // 声明参数
+        // 声明参数（从system_config.yaml读取）
         this->declare_parameter("max_rate", 10.0);  // 最高频率10Hz
-        this->declare_parameter("enable_color", true);
-        this->declare_parameter("enable_depth", true);
-        this->declare_parameter("enable_point_cloud", true);
+        this->declare_parameter("enable_color_image", true);
+        this->declare_parameter("enable_depth_map", true);
+        this->declare_parameter("enable_textured_point_cloud", true);
         
         // 获取参数
         max_rate_ = this->get_parameter("max_rate").as_double();
-        enable_color_ = this->get_parameter("enable_color").as_bool();
-        enable_depth_ = this->get_parameter("enable_depth").as_bool();
-        enable_point_cloud_ = this->get_parameter("enable_point_cloud").as_bool();
+        enable_color_ = this->get_parameter("enable_color_image").as_bool();
+        enable_depth_ = this->get_parameter("enable_depth_map").as_bool();
+        enable_point_cloud_ = this->get_parameter("enable_textured_point_cloud").as_bool();
         
         // 计算最小间隔时间（毫秒）
         min_interval_ms_ = static_cast<int>(1000.0 / max_rate_);
