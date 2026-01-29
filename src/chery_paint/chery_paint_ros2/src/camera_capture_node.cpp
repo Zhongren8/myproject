@@ -132,56 +132,39 @@ private:
     bool captureBlocking()
     {
         using namespace std::chrono_literals;
+        bool all_success = true;
+        int success_count = 0;
+        int total_count = 0;
         
-        // 优先调用纹理点云服务（包含彩色图+点云）
+        // 在一个周期内依次调用所有启用的服务
+        
+        // 1. 纹理点云服务（包含彩色+点云）
         if (enable_point_cloud_ && client_textured_pcl_->service_is_ready()) {
+            total_count++;
             auto request = std::make_shared<mecheye_ros_interface::srv::CaptureTexturedPointCloud::Request>();
             auto result = client_textured_pcl_->async_send_request(request);
             
-            // 阻塞等待结果（最多10秒）
-            if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
-                rclcpp::FutureReturnCode::SUCCESS)
-            {
-                auto response = result.get();
-                RCLCPP_INFO(this->get_logger(), "Textured point cloud service returned: error_code=%d, description='%s'", 
-                            response->error_code, response->error_description.c_str());
-                if (response->error_code == 0) {
-                    RCLCPP_INFO(this->get_logger(), "✓ Capture SUCCESS");
-                    return true;
-                } else {
-                    RCLCPP_ERROR(this->get_logger(), "✗ Capture FAILED: [%d] %s", 
-                                response->error_code, response->error_description.c_str());
-                    return false;
-                }
-            } else {
-                RCLCPP_ERROR(this->get_logger(), "Textured point cloud capture timeout (>10s)");
-                return false;
-            }
-        }
-        // 如果需要深度图且不拍点云
-        else if (enable_depth_ && !enable_point_cloud_ && client_depth_->service_is_ready()) {
-            auto request = std::make_shared<mecheye_ros_interface::srv::CaptureDepthMap::Request>();
-            auto result = client_depth_->async_send_request(request);
-            
             if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
                 rclcpp::FutureReturnCode::SUCCESS)
             {
                 auto response = result.get();
                 if (response->error_code == 0) {
-                    RCLCPP_DEBUG(this->get_logger(), "Depth map captured successfully");
-                    return true;
+                    RCLCPP_DEBUG(this->get_logger(), "✓ Textured point cloud captured");
+                    success_count++;
                 } else {
-                    RCLCPP_ERROR(this->get_logger(), "Depth map capture failed: [%d] %s", 
+                    RCLCPP_WARN(this->get_logger(), "✗ Textured point cloud failed: [%d] %s", 
                                 response->error_code, response->error_description.c_str());
-                    return false;
+                    all_success = false;
                 }
             } else {
-                RCLCPP_ERROR(this->get_logger(), "Depth map capture timeout (>10s)");
-                return false;
+                RCLCPP_ERROR(this->get_logger(), "Textured point cloud timeout");
+                all_success = false;
             }
         }
-        // 如果只需要彩色图像
-        else if (enable_color_ && !enable_point_cloud_ && !enable_depth_ && client_color_->service_is_ready()) {
+        
+        // 2. 彩色图像服务
+        if (enable_color_ && client_color_->service_is_ready()) {
+            total_count++;
             auto request = std::make_shared<mecheye_ros_interface::srv::CaptureColorImage::Request>();
             auto result = client_color_->async_send_request(request);
             
@@ -190,20 +173,50 @@ private:
             {
                 auto response = result.get();
                 if (response->error_code == 0) {
-                    RCLCPP_DEBUG(this->get_logger(), "Color image captured successfully");
-                    return true;
+                    RCLCPP_DEBUG(this->get_logger(), "✓ Color image captured");
+                    success_count++;
                 } else {
-                    RCLCPP_ERROR(this->get_logger(), "Color image capture failed: [%d] %s", 
+                    RCLCPP_WARN(this->get_logger(), "✗ Color image failed: [%d] %s", 
                                 response->error_code, response->error_description.c_str());
-                    return false;
+                    all_success = false;
                 }
             } else {
-                RCLCPP_ERROR(this->get_logger(), "Color image capture timeout (>10s)");
-                return false;
+                RCLCPP_ERROR(this->get_logger(), "Color image timeout");
+                all_success = false;
             }
         }
         
-        return false;
+        // 3. 深度图服务
+        if (enable_depth_ && client_depth_->service_is_ready()) {
+            total_count++;
+            auto request = std::make_shared<mecheye_ros_interface::srv::CaptureDepthMap::Request>();
+            auto result = client_depth_->async_send_request(request);
+            
+            if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
+                rclcpp::FutureReturnCode::SUCCESS)
+            {
+                auto response = result.get();
+                if (response->error_code == 0) {
+                    RCLCPP_DEBUG(this->get_logger(), "✓ Depth map captured");
+                    success_count++;
+                } else {
+                    RCLCPP_WARN(this->get_logger(), "✗ Depth map failed: [%d] %s", 
+                                response->error_code, response->error_description.c_str());
+                    all_success = false;
+                }
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "Depth map timeout");
+                all_success = false;
+            }
+        }
+        
+        // 输出统计信息
+        if (total_count > 0) {
+            RCLCPP_DEBUG(this->get_logger(), "Capture cycle: %d/%d services succeeded", 
+                        success_count, total_count);
+        }
+        
+        return all_success;
     }
     
     // 参数
