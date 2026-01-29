@@ -47,6 +47,9 @@ public:
         // 声明参数（带默认值）
         declareParameters();
 
+        // 初始化行为树工厂（必须在loadConfig之前）
+        registerBehaviors(factory_);
+
         // 加载配置
         loadConfig();
 
@@ -71,9 +74,12 @@ public:
         auto shared_this = shared_from_this();
         moveit_interface_ = std::make_shared<MoveItInterface>(shared_this, "manipulator");
 
-        // 初始化行为树工厂（在获取 shared_this 之后）
-        // 使用新的注册函数，包括需要 node 参数的 GetPaintTrajectory
-        registerBehaviorsWithNode(factory_, shared_this);
+        // 注册需要 node 参数的行为（GetPaintTrajectory）
+        factory_.registerBuilder<chery_paint::GetPaintTrajectory>(
+            "GetPaintTrajectory",
+            [shared_this](const std::string &name, const BT::NodeConfig &config) {
+                return std::make_unique<chery_paint::GetPaintTrajectory>(name, config, shared_this);
+            });
 
         // 设置黑板变量
         blackboard_ = BT::Blackboard::create();
@@ -81,6 +87,9 @@ public:
         blackboard_->set("node", shared_this);
 
         RCLCPP_INFO(get_logger(), "✓ MoveIt2 接口初始化完成");
+
+        // 现在所有行为都已注册，可以注册 XML 文件了
+        registerBehaviorTreeXMLs();
 
         // 导出TreeNodesModel供Groot2使用
         exportTreeNodesModel();
@@ -204,7 +213,10 @@ private:
         RCLCPP_INFO(get_logger(), "  行为树目录: %s", bt_xml_dir_.c_str());
         RCLCPP_INFO(get_logger(), "  Groot2监控: %s (端口:%d)",
                     groot_monitoring_ ? "已启用" : "未启用", groot_port_);
-        
+    }
+
+    void registerBehaviorTreeXMLs()
+    {
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
             {"PaintTask", "paint_task.xml"},
@@ -252,6 +264,7 @@ private:
 
     void exportTreeNodesModel()
     {
+
         // 导出TreeNodesModel XML供Groot2使用
         std::string xml_models = BT::writeTreeNodesModelXML(factory_);
 
