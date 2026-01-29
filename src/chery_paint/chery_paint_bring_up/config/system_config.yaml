@@ -33,3 +33,15 @@
       enable_depth_map: false
       # 是否获取纹理点云（调用 /capture_textured_point_cloud 服务）
       enable_textured_point_cloud: false
+      
+    # ========== 图像采集工具配置 ==========
+    image_collector:
+      # 图像保存路径
+      save_path: "/home/xuhongwei/AUBO_i10/images"
+      # 订阅的话题名称
+      topic_name: "/mechmind/color_image"
+      
+    # ========== 轨迹服务节点配置 ==========
+    trajectory_server:
+      # 轨迹文件目录路径
+      trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
