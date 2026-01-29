@@ -14,6 +14,8 @@ AUBO i10 MoveIt2实体机械臂完整启动文件 - 奇瑞喷漆项目
 - 启动MoveGroup规划服务
 - 启动RViz可视化
 - 启动场景设置（障碍物）
+- 启动Mech-Eye 3D相机节点
+- 发布手眼标定TF变换
 """
 
 from ament_index_python.packages import get_package_share_directory
@@ -30,6 +32,7 @@ from launch.substitutions import (
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.parameter_descriptions import ParameterValue
+import launch.conditions
 import os
 import yaml
 
@@ -52,7 +55,34 @@ def generate_launch_description():
     else:
         robot_ip_default = system_config.get("/**", {}).get("ros__parameters", {}).get("system", {}).get("robot_ip", "192.168.3.60")
     
-    # 声明参数
+    # 加载相机配置
+    camera_config = {}
+    if system_config:
+        camera_config = system_config.get("/**", {}).get("ros__parameters", {}).get("camera", {})
+    
+    camera_ip_default = camera_config.get("camera_ip", "192.168.3.203")
+    save_file_default = camera_config.get("save_file", False)
+    use_external_intri_default = camera_config.get("use_external_intri", False)
+    fx_default = camera_config.get("fx", 0.0)
+    fy_default = camera_config.get("fy", 0.0)
+    cx_default = camera_config.get("cx", 0.0)
+    cy_default = camera_config.get("cy", 0.0)
+    
+    # 加载手眼标定结果
+    handeye_config = load_yaml("chery_paint_bring_up", "config/handeye_result.yaml")
+    
+    # 获取手眼标定参数
+    transform = {}
+    camera_frame = "mechmind_camera"
+    ee_frame = "ee_link"
+    if handeye_config:
+        calib = handeye_config.get("handeye_calibration", {})
+        transform = calib.get("transform", {})
+        frames = calib.get("frames", {})
+        camera_frame = frames.get("camera_frame", "mechmind_camera")
+        ee_frame = frames.get("end_effector_frame", "ee_link")
+    
+    # 声明启动参数
     declared_arguments = []
 
     declared_arguments.append(
@@ -78,11 +108,29 @@ def generate_launch_description():
             description="实体机器人IP地址（从config/system_config.yaml读取）",
         )
     )
+    
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            "camera_ip",
+            default_value=camera_ip_default,
+            description="Mech-Eye相机IP地址",
+        )
+    )
+    
+    declared_arguments.append(
+        DeclareLaunchArgument(
+            "enable_camera",
+            default_value="true",
+            description="是否启动相机节点",
+        )
+    )
 
     # 获取参数
     aubo_type = LaunchConfiguration("aubo_type")
     use_fake_hardware = LaunchConfiguration("use_fake_hardware")
     robot_ip = LaunchConfiguration("robot_ip")
+    camera_ip = LaunchConfiguration("camera_ip")
+    enable_camera = LaunchConfiguration("enable_camera")
 
     # ============ 第一部分：ROS2 Control ============
 
@@ -272,6 +320,52 @@ def generate_launch_description():
             joint_limits_yaml,
         ],
     )
+    
+    # ============ 第三部分：Mech-Eye 3D相机 ============
+    
+    # 相机节点
+    camera_node = Node(
+        package="mecheye_ros_interface",
+        executable="start",
+        name="mechmind_camera",
+        output="screen",
+        parameters=[{
+            "camera_ip": camera_ip,
+            "save_file": save_file_default,
+            "use_external_intri": use_external_intri_default,
+            "fx": fx_default,
+            "fy": fy_default,
+            "u": cx_default,
+            "v": cy_default,
+        }],
+        condition=launch.conditions.IfCondition(enable_camera),
+    )
+    
+    # TF 静态变换：相机坐标系到末端执行器坐标系（使用手眼标定结果）
+    # Eye-in-Hand: 相机安装在机器人末端，相机坐标系相对于ee_link的变换
+    translation = transform.get("translation", {"x": 0, "y": 0, "z": 0})
+    rotation = transform.get("rotation", {"x": 0, "y": 0, "z": 0, "w": 1})
+    
+    camera_tf_node = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="camera_to_ee_tf",
+        arguments=[
+            # 位置 (x, y, z)
+            str(translation.get("x", 0)),
+            str(translation.get("y", 0)),
+            str(translation.get("z", 0)),
+            # 旋转四元数 (qx, qy, qz, qw)
+            str(rotation.get("x", 0)),
+            str(rotation.get("y", 0)),
+            str(rotation.get("z", 0)),
+            str(rotation.get("w", 1)),
+            # 父坐标系（末端执行器）-> 子坐标系（相机）
+            ee_frame,
+            camera_frame
+        ],
+        condition=launch.conditions.IfCondition(enable_camera),
+    )
 
     # Static TF
     static_tf_node = Node(
@@ -346,6 +440,9 @@ def generate_launch_description():
         control_node,                           # 0s: 立即启动
         robot_state_pub_node,                   # 0s: 立即启动
         static_tf_node,                         # 0s: 立即启动
+        # 相机相关（立即启动）
+        camera_node,                            # 0s: 立即启动相机
+        camera_tf_node,                         # 0s: 立即发布手眼标定TF
         # 控制器（延迟启动，等待control_node就绪）
         delayed_joint_state_broadcaster,        # 12s: 等待control_node初始化（增加到12秒）
         delayed_joint_trajectory_controller,    # 17s: 等待broadcaster就绪

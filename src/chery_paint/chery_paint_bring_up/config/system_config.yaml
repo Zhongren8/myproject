@@ -7,4 +7,18 @@
     system:
       
       # 机器人IP地址
-      robot_ip: "192.168.4.60"
+      robot_ip: "192.168.3.60"
+      
+    # ========== 相机配置 ==========
+    camera:
+      # Mech-Eye 相机IP地址
+      camera_ip: "192.168.3.203"
+      # 是否保存采集的图像/点云到 /tmp/
+      save_file: false
+      # 是否使用外部相机内参（手眼标定后使用）
+      use_external_intri: false
+      # 外部相机内参（若 use_external_intri 为 true）
+      fx: 1727.4641
+      fy: 1727.4587
+      cx: 655.8181
+      cy: 516.6307

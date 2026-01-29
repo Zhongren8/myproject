@@ -1,8 +1,42 @@
+# Mech-Eye 手眼标定结果
+# 标定时间: 2026-01-29
+# 标定板型号: CGB_35
+# 样本数量: 16
+
+# 坐标系关系：相机坐标系 -> 法兰坐标系 (Eye-in-Hand)
+# Camera Frame: mechmind_camera
+# End-effector Frame: tool0 (or link6)
+
 handeye_calibration:
-  mounting_mode: "EyeInHand"
+  # 标定模式
+  mounting_mode: "EyeInHand"  # Eye-in-Hand: 相机安装在机器人末端
+  
+  # 标定板信息
   board_model: "CGB_35"
   sample_count: 16
-# 参考坐标系：相机坐标系到法兰坐标系
-# 顺序是XYZ 平移加四元数
-# 位姿值：-0.089183，0.155312,0.083297,-0.003108,-0.005638,-0.006333,0.999959
-# 位姿解析:旋转轴:(0.00563785,0.00633279,-0.999964)。旋转角:179.644平移:(-0.0891834,0.155312,0.0832973).
+  
+  # 变换矩阵：相机坐标系 -> 法兰坐标系
+  transform:
+    # 平移向量 (单位：米)
+    translation:
+      x: -0.089183
+      y: 0.155312
+      z: 0.083297
+    
+    # 旋转四元数 (x, y, z, w)
+    rotation:
+      x: -0.003108
+      y: -0.005638
+      z: -0.006333
+      w: 0.999959
+  
+  # 旋转解析 (供参考)
+  rotation_analysis:
+    axis: [0.00563785, 0.00633279, -0.999964]
+    angle_degrees: 179.644
+  
+  # 坐标系定义
+  frames:
+    camera_frame: "mechmind_camera"      # 相机坐标系名称
+    end_effector_frame: "ee_link"          # 末端执行器坐标系名称
+    base_frame: "base_link"              # 机器人基座坐标系名称

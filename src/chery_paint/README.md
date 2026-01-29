@@ -6,13 +6,14 @@
 
 ## 📦 系统概述
 
-本系统采用 **C++ 行为树架构** (BehaviorTree.CPP) 实现 AUBO i10 机械臂的喷漆控制，直接调用 MoveIt2 原生接口，提供高性能、高精度的轨迹控制。
+本系统采用 **C++ 行为树架构** (BehaviorTree.CPP) 实现 AUBO i10 机械臂的喷漆控制，直接调用 MoveIt2 原生接口，提供高性能、高精度的轨迹控制。集成 **Mech-Eye 3D 相机**，支持视觉引导的喷漆作业。
 
-### � 架构特点
+### 🏛️ 架构特点
 
 - **服务通信模式**: 轨迹服务器 (trajectory_server_node) 负责加载CSV轨迹，通过 GetPaintTrajectory 服务提供给行为树
 - **行为树客户端**: GetPaintTrajectory 行为节点调用服务，获取轨迹并存入黑板
 - **执行节点**: ExecutePaintTrajectory 从黑板获取轨迹并执行，支持可配置速度
+- **相机集成**: Mech-Eye 3D 相机自动发布点云、深度图和彩色图像，支持手眼标定TF变换
 
 ### �📦 包组成
 
@@ -34,8 +35,7 @@
 - 📡 **服务接口**: SendCommand 服务控制
 - 🧵 **多线程架构**: MultiThreadedExecutor + 独立 MoveIt 线程
 - 🔌 **服务通信**: GetPaintTrajectory 服务提供轨迹数据
-- ⚡ **可配置速度**: cartesian_speed 参数支持动态调节
-
+- ⚡ **可配置速度**: cartesian_speed 参数支持动态调节- 📷 **视觉系统**: Mech-Eye 3D 相机集成，实时点云/深度/彩色图像
 ### 快速启动
 
 ```bash
@@ -43,11 +43,11 @@
 colcon build --packages-select chery_paint_msg chery_paint_ros2 chery_paint_bring_up
 source install/setup.bash
 
-# 启动（分步启动）
-# 终端1: 机器人控制环境
+# 一键启动整个系统（包含机器人、相机、行为树）
+# 终端1: 启动机器人控制环境 + Mech-Eye 相机
 ros2 launch chery_paint_bring_up system.launch.py
 
-# 终端2: 行为树节点
+# 终端2: 启动行为树节点
 ros2 launch chery_paint_bring_up bt_node.launch.py
 
 # 终端3: 发送命令
@@ -79,6 +79,11 @@ chery_paint_ros2/
 │   │   - 速度调制
 │   │
 │   ├── moveit_scene_setup_node.cpp       # 场景设置节点
+│   │
+│   └── [Mech-Eye Camera]                 # 相机集成（外部包）
+│       - mecheye_ros_interface           # Mech-Eye ROS2 接口
+│       - 点云/深度/彩色图像发布
+│       - 手眼标定TF变换
 │   │
 │   └── behaviors/                        # 行为节点实现
 │       ├── move_to_named_pose.cpp        # 移动到命名位姿
@@ -122,6 +127,10 @@ sudo apt install -y \
     ros-humble-moveit \
     ros-humble-moveit-ros-planning-interface
 
+# Mech-Eye SDK（必需 - 用于相机控制）
+# 下载并安装 Mech-Eye SDK 2.5.4
+# 编译 mecheye_ros2_interface 包
+
 # Groot2（可选 - 用于行为树可视化）
 # 下载地址: https://www.behaviortree.dev/groot/
 ```
@@ -140,11 +149,14 @@ source install/setup.bash
 
 ### 3. 启动系统
 
-**分步启动（必须按顺序）：**
+**一键启动（推荐）：**
 
 ```bash
-# 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2 + RViz）
+# 终端1: 启动完整机器人系统（ROS2 Control + MoveIt2 + RViz + Mech-Eye 相机）
 ros2 launch chery_paint_bring_up system.launch.py
+
+# 可选：禁用相机启动
+ros2 launch chery_paint_bring_up system.launch.py enable_camera:=false
 
 # 终端2: 启动喷漆行为树节点
 ros2 launch chery_paint_bring_up bt_node.launch.py
@@ -346,6 +358,16 @@ TestTask (Sequence)
     # MoveIt配置
     group_name: "manipulator"
     end_effector_link: "wrist3_Link"
+    
+    # Mech-Eye 相机配置
+    camera:
+      camera_ip: "192.168.3.203"
+      save_file: false
+      use_external_intri: false
+      fx: 1727.4641
+      fy: 1727.4587
+      cx: 1223.9207
+      cy: 1023.9995
 ```
 
 ### task_config.yaml
@@ -772,12 +794,13 @@ chery_paint/
 │
 └── chery_paint_bring_up/               # 启动文件包
     ├── launch/
-    │   ├── system.launch.py            # 系统环境启动
+    │   ├── system.launch.py            # 系统环境启动（包含相机）
     │   ├── bt_node.launch.py           # 行为树+轨迹服务节点启动
     │   └── test_moveit_basic.launch.py # MoveIt基础测试
     ├── config/
-    │   ├── system_config.yaml          # 系统配置
-    │   └── task_config.yaml            # 任务配置（轨迹映射）
+    │   ├── system_config.yaml          # 系统配置（包含相机配置）
+    │   ├── task_config.yaml            # 任务配置（轨迹映射）
+    │   └── handeye_result.yaml         # 手眼标定结果
     ├── CMakeLists.txt
     └── package.xml
 ```
@@ -893,6 +916,15 @@ pkill -9 paint_bt_node
 
 ## 📝 更新日志
 
+### Version 2.1.0 (2026-01-29)
+
+#### 新增功能
+- 📷 **相机集成**: 集成 Mech-Eye 3D 相机系统
+- 🔗 **手眼标定**: 自动加载标定参数并发布TF变换
+- 🚀 **一键启动**: system.launch.py 统一启动机器人和相机
+- 🎛️ **相机控制**: enable_camera 参数支持灵活启用/禁用相机
+- 📊 **视觉数据流**: 点云、深度图、彩色图像实时发布
+
 ### Version 2.0.0 (2026-01-28)
 
 #### 重大变更
@@ -981,7 +1013,7 @@ Apache-2.0 License
 
 ---
 
-**最后更新**: 2026年1月28日
+**最后更新**: 2026年1月29日
 
 **关键特性**:
 - ✅ C++ BehaviorTree.CPP 架构
@@ -990,4 +1022,7 @@ Apache-2.0 License
 - ✅ Groot2 实时监控
 - ✅ 服务通信架构（轨迹服务器 + 行为树客户端）
 - ✅ 可配置速度参数
+- ✅ Mech-Eye 3D 相机集成（点云/深度/彩色图像）
+- ✅ 手眼标定TF变换自动发布
+- ✅ 一键启动完整系统
 - ✅ 生产就绪，无测试代码

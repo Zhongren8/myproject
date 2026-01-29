@@ -27,6 +27,8 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(chery_paint_msg REQUIRED)
 find_package(ament_index_cpp REQUIRED)
+find_package(mecheye_ros_interface REQUIRED)
+find_package(sensor_msgs REQUIRED)
 
 # 头文件目录
 include_directories(include)
@@ -114,6 +116,16 @@ ament_target_dependencies(trajectory_server_node
 )
 
 # ============================================================================
+# 相机自动拍照节点
+# ============================================================================
+add_executable(camera_capture_node src/camera_capture_node.cpp)
+ament_target_dependencies(camera_capture_node
+  rclcpp
+  sensor_msgs
+  mecheye_ros_interface
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -122,7 +134,11 @@ install(TARGETS paint_behaviors
   RUNTIME DESTINATION bin
 )
 
-install(TARGETS paint_bt_node moveit_scene_setup_node trajectory_server_node
+install(TARGETS 
+  paint_bt_node 
+  moveit_scene_setup_node 
+  trajectory_server_node
+  camera_capture_node
   DESTINATION lib/${PROJECT_NAME}
 )
 

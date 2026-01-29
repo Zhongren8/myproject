@@ -10,6 +10,7 @@
 - 📊 实时可视化（RViz）
 - 📈 轨迹跟踪分析（位置与姿态误差分析）
 - 🌳 **C++ BehaviorTree.CPP 喷漆系统**（Groot2 可视化 + 多线程架构）
+- 📷 **Mech-Eye 3D 相机集成**（点云/深度/彩色图像 + 手眼标定）
 
 ---
 
@@ -42,17 +43,23 @@ ros2 launch aubo_i10_moveit_control trajectory_following.launch.py
 ros2 launch aubo_i10_moveit_control trajectory_following_with_analysis.launch.py
 ```
 
-### 运行喷漆系统（C++ BehaviorTree.CPP 架构）
+### 运行喷漆系统（C++ BehaviorTree.CPP 架构 + Mech-Eye 相机）
 
 ```bash
-# 终端1: 启动机器人控制环境（ROS2 Control + MoveIt2）
+# 终端1: 一键启动完整系统（机器人 + MoveIt2 + Mech-Eye 相机）
 ros2 launch chery_paint_bring_up system.launch.py
+
+# 可选：禁用相机启动
+ros2 launch chery_paint_bring_up system.launch.py enable_camera:=false
 
 # 终端2: 启动行为树喷漆节点（包含轨迹服务节点）
 ros2 launch chery_paint_bring_up bt_node.launch.py
 
 # 终端3: 发送喷漆命令
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
+
+# 查看相机话题
+ros2 topic list | grep mechmind
 
 # 可选：启用 Groot2 实时监控（需 Groot2 PRO）
 # 1. 修改 chery_paint_bring_up/config/task_config.yaml
@@ -68,6 +75,8 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{
 - 📁 XML 定义的行为树（易于修改）
 - 🔌 服务通信架构（轨迹服务器 + 行为树客户端）
 - ⚡ 可配置速度参数（cartesian_speed）
+- 📷 Mech-Eye 3D 相机集成（点云/深度/彩色图像）
+- 🔗 手眼标定TF自动发布（Eye-in-Hand）
 
 详细文档：[src/chery_paint/README.md](src/chery_paint/README.md)
 
@@ -215,12 +224,13 @@ AUBO_i10/
 │       │       └── GetPaintTrajectory.srv         # 轨迹服务
 │       └── chery_paint_bring_up/      # 启动文件
 │           ├── launch/
-│           │   ├── system.launch.py               # 系统环境启动
+│           │   ├── system.launch.py               # 系统环境启动（包含相机）
 │           │   ├── bt_node.launch.py              # 行为树+轨迹服务节点启动
 │           │   └── test_moveit_basic.launch.py
 │           └── config/
-│               ├── system_config.yaml             # 系统配置
-│               └── task_config.yaml               # 任务配置（轨迹路径+Groot2）
+│               ├── system_config.yaml             # 系统配置（包含相机）
+│               ├── task_config.yaml               # 任务配置（轨迹路径+Groot2）
+│               └── handeye_result.yaml            # 手眼标定结果
 │
 ├── trajectory/                        # 轨迹数据与分析
 │   ├── trajectory_radians.csv         # 645点原始轨迹（xyz-mm, rpy-rad）
@@ -546,9 +556,10 @@ colcon build
 
 ---
 
-**最后更新**: 2026年1月28日
+**最后更新**: 2026年1月29日
 
 **关键改进记录：**
+- 2026-01-29: 📷 集成 Mech-Eye 3D 相机系统，实现手眼标定TF自动发布，一键启动完整系统
 - 2026-01-28: 🔌 实现服务通信架构（GetPaintTrajectory 服务），优化代码结构，添加可配置速度参数
 - 2026-01-28: ♻️ 重构喷漆系统为 C++ BehaviorTree.CPP 架构，添加 Groot2 支持和多线程设计
 - 2026-01-27: 🐛 修复 CurrentStateMonitor 问题（executor 启动顺序）、移除不必要的锁
