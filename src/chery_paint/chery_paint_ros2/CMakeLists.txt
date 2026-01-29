@@ -29,6 +29,8 @@ find_package(chery_paint_msg REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(mecheye_ros_interface REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED)
 
 # 头文件目录
 include_directories(include)
@@ -126,6 +128,17 @@ ament_target_dependencies(camera_capture_node
 )
 
 # ============================================================================
+# 图像采集工具
+# ============================================================================
+add_executable(image_collector src/image_collector.cpp)
+ament_target_dependencies(image_collector
+  rclcpp
+  sensor_msgs
+  cv_bridge
+)
+target_link_libraries(image_collector ${OpenCV_LIBS})
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -139,6 +152,7 @@ install(TARGETS
   moveit_scene_setup_node 
   trajectory_server_node
   camera_capture_node
+  image_collector
   DESTINATION lib/${PROJECT_NAME}
 )
 
