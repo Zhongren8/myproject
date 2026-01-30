@@ -83,6 +83,11 @@ public:
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
+        // 声明并读取末端坐标系参数
+        this->declare_parameter("end_effector_frame", "ee_link");
+        end_effector_frame_ = this->get_parameter("end_effector_frame").as_string();
+        RCLCPP_INFO(this->get_logger(), "使用末端坐标系: %s", end_effector_frame_.c_str());
+
         // 创建末端轨迹发布器
         ee_trajectory_publisher_ = this->create_publisher<nav_msgs::msg::Path>("ee_trajectory", 10);
 
@@ -122,6 +127,7 @@ private:
     std::atomic<bool> is_recording_;
     std::thread pose_thread_;
     std::mutex path_mutex_;
+    std::string end_effector_frame_;
 
     /**
      * @brief 四元数转欧拉角 (RPY)
@@ -594,7 +600,7 @@ private:
             {
                 // 获取末端坐标系相对于base_link的变换
                 geometry_msgs::msg::TransformStamped transform_stamped =
-                    tf_buffer_->lookupTransform("base_link", "wrist3_Link", tf2::TimePointZero, tf2::durationFromSec(0.1));
+                    tf_buffer_->lookupTransform("base_link", end_effector_frame_, tf2::TimePointZero, tf2::durationFromSec(0.1));
 
                 // 转换为PoseStamped
                 geometry_msgs::msg::PoseStamped current_pose_stamped;

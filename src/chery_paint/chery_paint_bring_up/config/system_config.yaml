@@ -47,3 +47,12 @@
     trajectory_server:
       # 轨迹文件目录路径
       trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
+      
+    # ========== 轨迹记录节点配置 ==========
+    scene_trajectory:
+      # 末端坐标系名称（用于轨迹记录）
+      # ee_link: 末端执行器坐标系（含TCP偏移，推荐）
+      # wrist3_Link: 法兰盘坐标系（无TCP偏移）
+      end_effector_frame: "ee_link"
+      # 轨迹记录频率 (Hz)
+      recording_rate: 50.0

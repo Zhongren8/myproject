@@ -16,7 +16,7 @@
         </Action>
         <Action ID="ToggleTrajectoryRecording">
             <input_port name="timeout" type="double" default="5.000000">服务超时时间（秒）</input_port>
-            <input_port name="command" type="std::string">控制命令（start/stop/reset）</input_port>
+            <input_port name="command" type="std::string">控制命令（start/stop/reset/start_with_reset/stop_with_reset/save_to_file/stop_save_and_reset）</input_port>
         </Action>
         <Action ID="WaitSeconds">
             <input_port name="delay_seconds" type="double" default="1.000000">延时秒数</input_port>

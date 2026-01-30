@@ -230,31 +230,12 @@ def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
         # 在窗口内搜索最近点
         window_points = ideal_points[window_start:window_end]
         
-        # 改进3: 使用综合距离度量（位置距离 + 姿态距离权重）
-        # 计算位置距离
+        # 仅使用位置距离进行匹配（不考虑姿态）
         distances = np.linalg.norm(window_points - actual_point, axis=1)
-        
-        # 如果有姿态数据，加入姿态的影响（可选，权重较小）
-        if 'roll' in actual_traj.columns:
-            # 姿态权重因子（相对于位置），可调整
-            orientation_weight = 0.1  # 姿态影响较小，主要还是位置
-            
-            actual_orientation = np.array([actual_traj.iloc[i]['roll'], 
-                                          actual_traj.iloc[i]['pitch'], 
-                                          actual_traj.iloc[i]['yaw']])
-            
-            for j, idx in enumerate(range(window_start, window_end)):
-                ideal_orientation = ideal_traj.iloc[idx][['roll', 'pitch', 'yaw']].values
-                # 计算姿态角度差（考虑周期性）
-                angle_diff = np.abs(np.arctan2(np.sin(actual_orientation - ideal_orientation),
-                                               np.cos(actual_orientation - ideal_orientation)))
-                orientation_distance = np.linalg.norm(angle_diff)
-                # 综合距离 = 位置距离 + 姿态距离权重
-                distances[j] = distances[j] + orientation_weight * orientation_distance
         
         # 找到最小距离及其索引
         min_dist_in_window = np.argmin(distances)
-        min_distance = np.linalg.norm(window_points[min_dist_in_window] - actual_point)  # 纯位置距离
+        min_distance = distances[min_dist_in_window]  # 位置距离
         matched_idx = window_start + min_dist_in_window
         
         # 更新上一个匹配索引
@@ -298,43 +279,84 @@ def calculate_sliding_window_errors(ideal_traj, actual_traj, window_size=None):
     
     return pd.DataFrame(results)
 
-def plot_3d_trajectory_comparison(results_df, output_dir):
-    """绘制3D轨迹对比图"""
+def plot_3d_trajectory_comparison(results_df, ideal_traj, output_dir):
+    """绘制3D轨迹对比图（双子图）
+    
+    Args:
+        results_df: 匹配结果DataFrame
+        ideal_traj: 完整的理想轨迹DataFrame
+        output_dir: 输出目录
+    """
     from mpl_toolkits.mplot3d import Axes3D
     
-    fig = plt.figure(figsize=(14, 10))
-    ax = fig.add_subplot(111, projection='3d')
+    # 创建包含两个3D子图的figure
+    fig = plt.figure(figsize=(20, 9))
     
-    # 绘制理想轨迹
-    ax.plot(results_df['matched_ideal_x'], 
-            results_df['matched_ideal_y'], 
-            results_df['matched_ideal_z'],
-            label='Ideal Trajectory', linewidth=2.5, color='blue', alpha=0.8)
+    # ========== 第一张图：完整理想轨迹 vs 实际轨迹 ==========
+    ax1 = fig.add_subplot(121, projection='3d')
+    
+    # 绘制完整的理想轨迹
+    ax1.plot(ideal_traj['x'].values, 
+            ideal_traj['y'].values, 
+            ideal_traj['z'].values,
+            label='Ideal Trajectory (Full)', linewidth=2.5, color='blue', alpha=0.8)
     
     # 绘制实际轨迹
-    ax.plot(results_df['actual_x'], 
+    ax1.plot(results_df['actual_x'], 
             results_df['actual_y'], 
             results_df['actual_z'],
             label='Actual Trajectory', linewidth=2.5, color='red', alpha=0.8)
     
     # 标记起点和终点
-    ax.scatter(results_df['matched_ideal_x'].iloc[0], 
+    ax1.scatter(ideal_traj['x'].iloc[0], 
+               ideal_traj['y'].iloc[0], 
+               ideal_traj['z'].iloc[0],
+               color='green', s=100, marker='o', label='Start Point')
+    ax1.scatter(ideal_traj['x'].iloc[-1], 
+               ideal_traj['y'].iloc[-1], 
+               ideal_traj['z'].iloc[-1],
+               color='purple', s=100, marker='s', label='End Point')
+    
+    ax1.set_xlabel('X (m)', fontsize=11, fontweight='bold')
+    ax1.set_ylabel('Y (m)', fontsize=11, fontweight='bold')
+    ax1.set_zlabel('Z (m)', fontsize=11, fontweight='bold')
+    ax1.set_title('Original: Full Ideal vs Actual', fontsize=13, fontweight='bold')
+    ax1.legend(fontsize=10)
+    ax1.grid(True, alpha=0.3)
+    
+    # ========== 第二张图：匹配到的理想点 vs 实际轨迹 ==========
+    ax2 = fig.add_subplot(122, projection='3d')
+    
+    # 绘制匹配到的理想点（散点图，显示哪些点被匹配）
+    ax2.scatter(results_df['matched_ideal_x'], 
+               results_df['matched_ideal_y'], 
+               results_df['matched_ideal_z'],
+               label='Matched Ideal Points', s=30, color='blue', alpha=0.6, marker='o')
+    
+    # 绘制实际轨迹
+    ax2.plot(results_df['actual_x'], 
+            results_df['actual_y'], 
+            results_df['actual_z'],
+            label='Actual Trajectory', linewidth=2.5, color='red', alpha=0.8)
+    
+    # 标记起点和终点
+    ax2.scatter(results_df['matched_ideal_x'].iloc[0], 
                results_df['matched_ideal_y'].iloc[0], 
                results_df['matched_ideal_z'].iloc[0],
                color='green', s=100, marker='o', label='Start Point')
-    ax.scatter(results_df['matched_ideal_x'].iloc[-1], 
+    ax2.scatter(results_df['matched_ideal_x'].iloc[-1], 
                results_df['matched_ideal_y'].iloc[-1], 
                results_df['matched_ideal_z'].iloc[-1],
                color='purple', s=100, marker='s', label='End Point')
     
-    ax.set_xlabel('X (m)', fontsize=12, fontweight='bold')
-    ax.set_ylabel('Y (m)', fontsize=12, fontweight='bold')
-    ax.set_zlabel('Z (m)', fontsize=12, fontweight='bold')
-    ax.set_title('3D Trajectory Comparison: Ideal vs Actual', fontsize=14, fontweight='bold')
-    ax.legend(fontsize=11)
-    ax.grid(True, alpha=0.3)
+    ax2.set_xlabel('X (m)', fontsize=11, fontweight='bold')
+    ax2.set_ylabel('Y (m)', fontsize=11, fontweight='bold')
+    ax2.set_zlabel('Z (m)', fontsize=11, fontweight='bold')
+    ax2.set_title('Matched: Matched Ideal Points vs Actual', fontsize=13, fontweight='bold')
+    ax2.legend(fontsize=10)
+    ax2.grid(True, alpha=0.3)
     
-    # 设置相等的轴比例，避免拉伸
+    # 设置相同的轴范围和视角
     max_range = np.array([
         results_df['actual_x'].max() - results_df['actual_x'].min(),
         results_df['actual_y'].max() - results_df['actual_y'].min(),
@@ -345,12 +367,11 @@ def plot_3d_trajectory_comparison(results_df, output_dir):
     mid_y = (results_df['actual_y'].max() + results_df['actual_y'].min()) * 0.5
     mid_z = (results_df['actual_z'].max() + results_df['actual_z'].min()) * 0.5
     
-    ax.set_xlim(mid_x - max_range, mid_x + max_range)
-    ax.set_ylim(mid_y - max_range, mid_y + max_range)
-    ax.set_zlim(mid_z - max_range, mid_z + max_range)
-    
-    # 设置视角
-    ax.view_init(elev=20, azim=45)
+    for ax in [ax1, ax2]:
+        ax.set_xlim(mid_x - max_range, mid_x + max_range)
+        ax.set_ylim(mid_y - max_range, mid_y + max_range)
+        ax.set_zlim(mid_z - max_range, mid_z + max_range)
+        ax.view_init(elev=20, azim=45)
     
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, '3d_trajectory_comparison.png'), dpi=300, bbox_inches='tight')
@@ -623,8 +644,8 @@ def main():
         actual_file = sys.argv[2]
         window_size = int(sys.argv[3]) if len(sys.argv) > 3 else None
     else:
-        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv'
-        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/01191423/trajectory_actual_1768803733.csv'
+        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_plus30cm.csv'
+        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/01301518/tracking_data_1769757480.csv'
         window_size = None
     
     output_dir = os.path.dirname(actual_file) or '.'
@@ -668,7 +689,7 @@ def main():
     
     # 绘制图表
     print("\n开始绘制图表...")
-    plot_3d_trajectory_comparison(results_df, output_dir)
+    plot_3d_trajectory_comparison(results_df, ideal_traj, output_dir)
     plot_sliding_window_results(results_df, output_dir)
     plot_orientation_errors(results_df, output_dir)
     
