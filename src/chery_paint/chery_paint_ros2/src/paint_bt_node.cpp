@@ -81,6 +81,13 @@ public:
                 return std::make_unique<chery_paint::GetPaintTrajectory>(name, config, shared_this);
             });
 
+        // 注册 ToggleTrajectoryRecording
+        factory_.registerBuilder<chery_paint::ToggleTrajectoryRecording>(
+            "ToggleTrajectoryRecording",
+            [shared_this](const std::string &name, const BT::NodeConfig &config) {
+                return std::make_unique<chery_paint::ToggleTrajectoryRecording>(name, config, shared_this);
+            });
+
         // 设置黑板变量
         blackboard_ = BT::Blackboard::create();
         blackboard_->set("moveit_interface", moveit_interface_);
