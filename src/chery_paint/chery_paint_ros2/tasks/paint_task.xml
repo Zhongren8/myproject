@@ -1,17 +1,14 @@
 <?xml version="1.0"?>
 <!--
-  paint_task.xml - 喷漆任务行为树
+  paint_task.xml - 喷漆任务行为树（不带轨迹记录）
   
   流程：
   1. 移动到预喷漆位姿
   2. 等待1秒
   3. 通过服务获取轨迹数据
-  4. 开始轨迹记录
-  5. 执行喷漆轨迹
-  6. 保存轨迹到文件
-  7. 停止轨迹记录
-  8. 等待1秒
-  9. 返回Home位姿
+  4. 执行喷漆轨迹
+  5. 等待1秒
+  6. 返回Home位姿
 -->
 <root BTCPP_format="4">
     <BehaviorTree ID="PaintTask">
@@ -28,24 +25,15 @@
                 timeout="10.0"
                 waypoints="{paint_waypoints}"/>
             
-            <!-- 4. 开始轨迹记录 -->
-            <ToggleTrajectoryRecording command="start" timeout="5.0"/>
-            
-            <!-- 5. 执行喷漆轨迹（从黑板获取轨迹点） -->
+            <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
             <ExecutePaintTrajectory 
                 waypoints="{paint_waypoints}"
                 cartesian_speed="0.05"/>
             
-            <!-- 6. 保存轨迹到文件 -->
-            <ToggleTrajectoryRecording command="save_to_file" timeout="5.0"/>
-            
-            <!-- 7. 停止轨迹记录 -->
-            <ToggleTrajectoryRecording command="stop" timeout="5.0"/>
-            
-            <!-- 8. 等待稳定 -->
+            <!-- 5. 等待稳定 -->
             <WaitSeconds delay_seconds="1.0"/>
             
-            <!-- 9. 返回Home位姿 -->
+            <!-- 6. 返回Home位姿 -->
             <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
         </Sequence>
     </BehaviorTree>

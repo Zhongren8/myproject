@@ -332,9 +332,32 @@ private:
         if (cmd == "start")
         {
             is_recording_ = true;
+            size_t current_count = 0;
+            {
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                current_count = ee_trajectory_path_.poses.size();
+            }
             response->success = true;
-            response->message = "轨迹记录已开始";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已开始");
+            response->message = "轨迹记录已开始（当前已有 " + std::to_string(current_count) + " 个点）";
+            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已开始（当前已有 %zu 个点）", current_count);
+        }
+        else if (cmd == "start_with_reset")
+        {
+            // 先清空再开始记录
+            {
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                size_t old_count = ee_trajectory_path_.poses.size();
+                ee_trajectory_path_.poses.clear();
+                ee_trajectory_path_.header.stamp = this->now();
+                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                if (old_count > 0) {
+                    RCLCPP_INFO(this->get_logger(), "  已清空 %zu 个旧轨迹点", old_count);
+                }
+            }
+            is_recording_ = true;
+            response->success = true;
+            response->message = "轨迹已清空，开始新的记录";
+            RCLCPP_INFO(this->get_logger(), "✓ 轨迹已清空，开始新的记录");
         }
         else if (cmd == "stop")
         {
@@ -345,8 +368,24 @@ private:
                 pose_count = ee_trajectory_path_.poses.size();
             }
             response->success = true;
-            response->message = "轨迹记录已停止，共记录 " + std::to_string(pose_count) + " 个位姿";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已停止，共记录 %zu 个位姿", pose_count);
+            response->message = "轨迹记录已停止，共 " + std::to_string(pose_count) + " 个位姿";
+            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已停止，共 %zu 个位姿", pose_count);
+        }
+        else if (cmd == "stop_with_reset")
+        {
+            // 先停止再清空
+            is_recording_ = false;
+            size_t old_count = 0;
+            {
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                old_count = ee_trajectory_path_.poses.size();
+                ee_trajectory_path_.poses.clear();
+                ee_trajectory_path_.header.stamp = this->now();
+                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+            }
+            response->success = true;
+            response->message = "轨迹记录已停止并清空（已清除 " + std::to_string(old_count) + " 个点）";
+            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已停止并清空（已清除 %zu 个点）", old_count);
         }
         else if (cmd == "reset")
         {
@@ -446,10 +485,99 @@ private:
                            filename.c_str(), pose_count);
             }
         }
+        else if (cmd == "stop_save_and_reset")
+        {
+            // 组合命令：停止 -> 保存 -> 清空
+            is_recording_ = false;
+            
+            // 创建时间戳文件夹和文件名
+            auto now = std::chrono::system_clock::now();
+            auto now_time_t = std::chrono::system_clock::to_time_t(now);
+            
+            std::tm local_tm;
+            localtime_r(&now_time_t, &local_tm);
+            
+            char folder_name[32];
+            std::strftime(folder_name, sizeof(folder_name), "%m%d%H%M", &local_tm);
+            
+            std::string trajectory_base_path = "/home/xuhongwei/AUBO_i10/trajectory";
+            std::string folder_path = trajectory_base_path + "/" + folder_name;
+            
+            mkdir(trajectory_base_path.c_str(), 0755);
+            mkdir(folder_path.c_str(), 0755);
+            
+            auto timestamp_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                now.time_since_epoch()).count();
+            std::string filename = folder_path + "/tracking_data_" + 
+                                   std::to_string(timestamp_sec) + ".csv";
+            
+            // 保存并清空
+            std::ofstream outfile(filename);
+            size_t pose_count = 0;
+            
+            if (!outfile.is_open())
+            {
+                response->success = false;
+                response->message = "无法创建文件: " + filename;
+                RCLCPP_ERROR(this->get_logger(), "✗ 无法创建文件: %s", filename.c_str());
+            }
+            else
+            {
+                {
+                    std::lock_guard<std::mutex> lock(path_mutex_);
+                    pose_count = ee_trajectory_path_.poses.size();
+                    
+                    if (pose_count == 0)
+                    {
+                        outfile.close();
+                        response->success = false;
+                        response->message = "轨迹为空，无法保存";
+                        RCLCPP_WARN(this->get_logger(), "✗ 轨迹为空，无法保存");
+                        return;
+                    }
+                    
+                    // 写入CSV
+                    outfile << "timestamp,x,y,z,roll,pitch,yaw\n";
+                    outfile << std::fixed << std::setprecision(6);
+                    
+                    for (const auto& pose_stamped : ee_trajectory_path_.poses)
+                    {
+                        double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
+                        double x = pose_stamped.pose.position.x;
+                        double y = pose_stamped.pose.position.y;
+                        double z = pose_stamped.pose.position.z;
+                        
+                        double roll, pitch, yaw;
+                        quaternionToEuler(pose_stamped.pose.orientation, roll, pitch, yaw);
+                        
+                        outfile << timestamp << ","
+                                << x << ","
+                                << y << ","
+                                << z << ","
+                                << roll << ","
+                                << pitch << ","
+                                << yaw << "\n";
+                    }
+                    
+                    // 清空轨迹
+                    ee_trajectory_path_.poses.clear();
+                    ee_trajectory_path_.header.stamp = this->now();
+                    ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                }
+                
+                outfile.close();
+                response->success = true;
+                response->message = "轨迹已停止、保存至 " + filename + " 并清空 (共 " + 
+                                    std::to_string(pose_count) + " 个位姿)";
+                RCLCPP_INFO(this->get_logger(), 
+                           "✓ 轨迹已停止、保存至: %s 并清空 (共 %zu 个位姿)", 
+                           filename.c_str(), pose_count);
+            }
+        }
         else
         {
             response->success = false;
-            response->message = "未知命令: " + cmd + "（支持的命令: start, stop, reset, save_to_file）";
+            response->message = "未知命令: " + cmd + "（支持: start, stop, reset, start_with_reset, stop_with_reset, save_to_file, stop_save_and_reset）";
             RCLCPP_WARN(this->get_logger(), "✗ 未知命令: %s", cmd.c_str());
         }
     }

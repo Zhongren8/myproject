@@ -36,7 +36,7 @@ ToggleTrajectoryRecording::ToggleTrajectoryRecording(
 BT::PortsList ToggleTrajectoryRecording::providedPorts()
 {
     return {
-        BT::InputPort<std::string>("command", "控制命令（start/stop/reset）"),
+        BT::InputPort<std::string>("command", "控制命令（start/stop/reset/start_with_reset/stop_with_reset/save_to_file/stop_save_and_reset）"),
         BT::InputPort<double>("timeout", 5.0, "服务超时时间（秒）")
     };
 }
@@ -53,9 +53,11 @@ BT::NodeStatus ToggleTrajectoryRecording::onStart()
     command_ = command.value();
     
     // 验证命令有效性
-    if (command_ != "start" && command_ != "stop" && command_ != "reset") {
+    if (command_ != "start" && command_ != "stop" && command_ != "reset" && 
+        command_ != "start_with_reset" && command_ != "stop_with_reset" && 
+        command_ != "save_to_file" && command_ != "stop_save_and_reset") {
         RCLCPP_ERROR(node_->get_logger(), 
-                    "[ToggleTrajectoryRecording] 无效命令: %s（支持: start/stop/reset）",
+                    "[ToggleTrajectoryRecording] 无效命令: %s（支持: start/stop/reset/start_with_reset/stop_with_reset/save_to_file/stop_save_and_reset）",
                     command_.c_str());
         return BT::NodeStatus::FAILURE;
     }

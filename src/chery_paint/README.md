@@ -167,9 +167,13 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 ```bash
 # 终端3: 发送命令
 
-# 启动单次喷漆任务
+# 启动单次喷漆任务（不带轨迹记录）
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   "{command: 'paint'}"
+
+# 启动单次喷漆任务（带轨迹记录）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'paint_with_recording'}"
 
 # 启动循环喷漆任务
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
@@ -206,7 +210,7 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 
 ## 📋 任务定义（XML格式）
 
-### 1. 标准喷漆任务 (paint)
+### 1. 标准喷漆任务 (paint) - 不带轨迹记录
 
 **文件**: `tasks/paint_task.xml`
 
@@ -226,24 +230,15 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
           timeout="10.0"
           waypoints="{paint_waypoints}"/>
       
-      <!-- 4. 开始轨迹记录 -->
-      <ToggleTrajectoryRecording command="start" timeout="5.0"/>
-      
-      <!-- 5. 执行喷漆轨迹（从黑板获取轨迹点） -->
+      <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
       <ExecutePaintTrajectory 
           waypoints="{paint_waypoints}"
           cartesian_speed="0.05"/>
       
-      <!-- 6. 保存轨迹到文件 -->
-      <ToggleTrajectoryRecording command="save_to_file" timeout="5.0"/>
-      
-      <!-- 7. 停止轨迹记录 -->
-      <ToggleTrajectoryRecording command="stop" timeout="5.0"/>
-      
-      <!-- 8. 等待稳定 -->
+      <!-- 5. 等待稳定 -->
       <WaitSeconds delay_seconds="1.0"/>
       
-      <!-- 9. 返回Home位姿 -->
+      <!-- 6. 返回Home位姿 -->
       <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
     </Sequence>
   </BehaviorTree>
@@ -256,15 +251,66 @@ PaintTask (Sequence)
 ├── 1. MoveToNamedPose    - 移动到预喷漆位姿 (pre_paint)
 ├── 2. WaitSeconds        - 延时1秒稳定
 ├── 3. GetPaintTrajectory - 通过服务获取轨迹数据
-├── 4. ToggleTrajectoryRecording - 开始记录末端轨迹
-├── 5. ExecutePaintTraj   - 执行喷漆轨迹跟随
-├── 6. ToggleTrajectoryRecording - 保存轨迹到文件
-├── 7. ToggleTrajectoryRecording - 停止轨迹记录
-├── 8. WaitSeconds        - 延时1秒完成
-└── 9. MoveToNamedPose    - 移动到Home位姿
+├── 4. ExecutePaintTraj   - 执行喷漆轨迹跟随
+├── 5. WaitSeconds        - 延时1秒完成
+└── 6. MoveToNamedPose    - 移动到Home位姿
 ```
 
-### 2. 复位任务 (reset)
+### 2. 喷漆任务（带轨迹记录） (paint_with_recording)
+
+**文件**: `tasks/paint_with_recording.xml`
+
+```xml
+<root BTCPP_format="4">
+  <BehaviorTree ID="PaintWithRecording">
+    <Sequence>
+      <!-- 1. 移动到预喷漆位姿 -->
+      <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
+      
+      <!-- 2. 等待稳定 -->
+      <WaitSeconds delay_seconds="1.0"/>
+      
+      <!-- 3. 通过服务获取轨迹（输出到黑板的 paint_waypoints） -->
+      <GetPaintTrajectory 
+          trajectory_name="trajectory_radians_plus30cm" 
+          timeout="10.0"
+          waypoints="{paint_waypoints}"/>
+      
+      <!-- 4. 清空旧数据并开始轨迹记录 -->
+      <ToggleTrajectoryRecording command="start_with_reset" timeout="5.0"/>
+      
+      <!-- 5. 执行喷漆轨迹（从黑板获取轨迹点） -->
+      <ExecutePaintTrajectory 
+          waypoints="{paint_waypoints}"
+          cartesian_speed="0.05"/>
+      
+      <!-- 6. 停止记录、保存到文件并清空 -->
+      <ToggleTrajectoryRecording command="stop_save_and_reset" timeout="5.0"/>
+      
+      <!-- 7. 等待稳定 -->
+      <WaitSeconds delay_seconds="1.0"/>
+      
+      <!-- 8. 返回Home位姿 -->
+      <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
+    </Sequence>
+  </BehaviorTree>
+</root>
+```
+
+**执行流程**：
+```
+PaintWithRecording (Sequence)
+├── 1. MoveToNamedPose             - 移动到预喷漆位姿 (pre_paint)
+├── 2. WaitSeconds                 - 延时1秒稳定
+├── 3. GetPaintTrajectory          - 通过服务获取轨迹数据
+├── 4. ToggleTrajectoryRecording   - 清空旧数据并开始记录末端轨迹
+├── 5. ExecutePaintTraj            - 执行喷漆轨迹跟随
+├── 6. ToggleTrajectoryRecording   - 停止记录、保存到文件并清空
+├── 7. WaitSeconds                 - 延时1秒完成
+└── 8. MoveToNamedPose             - 移动到Home位姿
+```
+
+### 3. 复位任务 (reset)
 
 **文件**: `tasks/reset_task.xml`
 
@@ -348,25 +394,58 @@ TestTask (Sequence)
 **功能**: 控制末端轨迹记录（开始/停止/重置/保存）
 
 **参数**:
-- `command` (string): 控制命令（start/stop/reset/save_to_file）
+- `command` (string): 控制命令（详见下表）
 - `timeout` (double): 服务超时时间（秒），默认5.0
 
 **实现**: `src/behaviors/toggle_trajectory_recording.cpp`
 
 **支持的命令**:
-| 命令 | 功能 |
-|------|------|
-| `start` | 开始记录末端轨迹（50Hz采样） |
-| `stop` | 停止记录，输出已记录点数 |
-| `reset` | 清空已记录的轨迹数据 |
-| `save_to_file` | 保存轨迹到CSV文件 |
+| 命令 | 功能 | 适用场景 |
+|------|------|---------|
+| `start` | 开始记录（不清空已有数据） | 间断记录、继续记录 |
+| `stop` | 停止记录（保留数据） | 暂停记录 |
+| `reset` | 清空数据（不影响记录状态） | 单独清空 |
+| `start_with_reset` | 先清空后开始记录 | 新的完整记录 |
+| `stop_with_reset` | 先停止后清空 | 记录完成并清理 |
+| `save_to_file` | 保存当前轨迹到文件 | 保存记录结果 |
+| `stop_save_and_reset` | 停止→保存→清空（一步完成） | 标准单次记录流程 |
 
 **保存格式**: 
 - 路径: `/home/xuhongwei/AUBO_i10/trajectory/<MMDDHHmm>/tracking_data_<timestamp>.csv`
 - CSV表头: `timestamp,x,y,z,roll,pitch,yaw`
+- 采样频率: 50Hz
 - 时间戳: 原始ROS时间（秒）
 - 位置: 米(m)
 - 姿态: 弧度(rad)
+
+**使用示例**:
+
+**标准单次记录**（推荐）：
+```xml
+<!-- 清空旧数据并开始记录 -->
+<ToggleTrajectoryRecording command="start_with_reset" timeout="5.0"/>
+<!-- 执行轨迹... -->
+<!-- 停止、保存、清空（一步完成） -->
+<ToggleTrajectoryRecording command="stop_save_and_reset" timeout="5.0"/>
+```
+
+**间断记录**（多段拼接）：
+```xml
+<!-- 第一段：清空并开始 -->
+<ToggleTrajectoryRecording command="start_with_reset" timeout="5.0"/>
+<!-- 执行第一段轨迹... -->
+<ToggleTrajectoryRecording command="stop" timeout="5.0"/>
+
+<!-- 调整位置... -->
+
+<!-- 第二段：继续记录（不清空） -->
+<ToggleTrajectoryRecording command="start" timeout="5.0"/>
+<!-- 执行第二段轨迹... -->
+<ToggleTrajectoryRecording command="stop" timeout="5.0"/>
+
+<!-- 保存所有段 -->
+<ToggleTrajectoryRecording command="save_to_file" timeout="5.0"/>
+```
 
 ### 5. WaitSeconds
 

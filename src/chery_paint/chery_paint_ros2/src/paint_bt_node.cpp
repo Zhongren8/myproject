@@ -227,6 +227,7 @@ private:
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
             {"PaintTask", "paint_task.xml"},
+            {"PaintWithRecording", "paint_with_recording.xml"},
             {"ResetTask", "reset_task.xml"},
             {"TestTask", "test_task.xml"}};
 
@@ -331,6 +332,11 @@ private:
             tree_name = "PaintTask";
             loop_mode_ = false;
         }
+        else if (cmd == "paint_with_recording")
+        {
+            tree_name = "PaintWithRecording";
+            loop_mode_ = false;
+        }
         else if (cmd == "paint_loop")
         {
             tree_name = "PaintTask";
@@ -350,7 +356,7 @@ private:
         {
             response->success = false;
             response->message = "不支持的命令: " + cmd + 
-                "\n支持的命令: paint, paint_loop, reset, test, stop";
+                "\n支持的命令: paint, paint_with_recording, paint_loop, reset, test, stop";
             RCLCPP_ERROR(get_logger(), "不支持的命令: '%s'", cmd.c_str());
             return;
         }
