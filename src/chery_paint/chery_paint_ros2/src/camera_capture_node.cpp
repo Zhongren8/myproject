@@ -107,7 +107,7 @@ public:
             }
             
             // 允许ROS2处理回调
-            rclcpp::spin_some(this->shared_from_this());
+            rclcpp::spin_some(this->get_node_base_interface());
         }
     }
 
@@ -144,7 +144,7 @@ private:
         auto start = std::chrono::steady_clock::now();
         auto result = client_set_user_set_->async_send_request(request);
         
-        if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
+        if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), result, 10s) ==
             rclcpp::FutureReturnCode::SUCCESS)
         {
             auto response = result.get();
