@@ -25,14 +25,16 @@
       
     # ========== 相机拍照节点配置 ==========
     camera_capture:
+      # 相机参数组（User Set）
+      camera_user_set: "default"
       # 最大拍照频率 (Hz)，实际频率受硬件限制
       max_rate: 10.0
       # 是否获取彩色图像（调用 /capture_color_image 服务）
-      enable_color_image: true
+      enable_color_image: false
       # 是否获取深度图像（调用 /capture_depth_map 服务）
       enable_depth_map: false
       # 是否获取纹理点云（调用 /capture_textured_point_cloud 服务）
-      enable_textured_point_cloud: false
+      enable_textured_point_cloud: true
       
     # ========== 图像采集工具配置 ==========
     image_collector:
