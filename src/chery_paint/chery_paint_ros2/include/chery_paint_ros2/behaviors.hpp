@@ -15,6 +15,8 @@
 #include <behaviortree_cpp/bt_factory.h>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/pose.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <mecheye_ros_interface/srv/capture_textured_point_cloud.hpp>
 
 #include "chery_paint_ros2/moveit_interface.hpp"
 #include "chery_paint_msg/srv/get_paint_trajectory.hpp"
@@ -202,6 +204,47 @@ public:
 private:
     double delay_seconds_;
     std::chrono::steady_clock::time_point start_time_;
+};
+
+// ============================================================================
+// 行为5: 获取点云
+// ============================================================================
+
+/**
+ * @brief 获取点云的行为
+ *
+ * 触发相机拍照并获取最新的点云数据。
+ * 订阅 /mechmind/point_cloud 话题，调用 /capture_textured_point_cloud 服务，
+ * 等待新的点云数据到达。
+ *
+ * 输出端口:
+ *   - point_cloud: sensor_msgs::msg::PointCloud2::SharedPtr (点云数据)
+ *
+ * 黑板变量:
+ *   - node: rclcpp::Node::SharedPtr
+ */
+class CapturePointCloud : public BT::StatefulActionNode
+{
+public:
+    CapturePointCloud(const std::string &name, const BT::NodeConfig &config);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus onStart() override;
+    BT::NodeStatus onRunning() override;
+    void onHalted() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr point_cloud_sub_;
+    rclcpp::Client<mecheye_ros_interface::srv::CaptureTexturedPointCloud>::SharedPtr capture_client_;
+    
+    sensor_msgs::msg::PointCloud2::SharedPtr latest_point_cloud_;
+    std::chrono::steady_clock::time_point request_time_;
+    bool capture_requested_;
+    bool point_cloud_received_;
+    
+    void pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
 };
 
 // ============================================================================

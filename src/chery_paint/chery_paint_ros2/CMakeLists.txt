@@ -44,6 +44,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/get_paint_trajectory.cpp
   src/behaviors/toggle_trajectory_recording.cpp
   src/behaviors/delay_action.cpp
+  src/behaviors/capture_point_cloud.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
 )
@@ -52,6 +53,7 @@ ament_target_dependencies(paint_behaviors
   rclcpp_action
   std_msgs
   geometry_msgs
+  sensor_msgs
   moveit_ros_planning_interface
   moveit_core
   moveit_visual_tools
@@ -60,6 +62,7 @@ ament_target_dependencies(paint_behaviors
   tf2_geometry_msgs
   behaviortree_cpp
   chery_paint_msg
+  mecheye_ros_interface
 )
 
 # ============================================================================

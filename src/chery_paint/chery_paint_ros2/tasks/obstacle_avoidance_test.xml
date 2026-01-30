@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<root BTCPP_format="4">
+    <!-- 
+    避障测试任务
+    
+    流程：
+    1. 移动到避障位姿（拍照位姿）
+    2. 获取点云数据
+    3. 更新环境障碍物（待实现）
+    4. 移动到位姿1（待定义）
+    5. 避障移动到位姿2（待定义）
+    6. 返回Home位姿
+    -->
+    
+    <BehaviorTree ID="ObstacleAvoidanceTest">
+        <Sequence name="obstacle_avoidance_sequence">
+            
+            <!-- 步骤1: 移动到避障位姿（拍照位姿） -->
+            <MoveToNamedPose 
+                pose_name="obstacle_scan"
+                name="move_to_scan_pose"/>
+            
+            <!-- 步骤2: 获取点云数据 -->
+            <CapturePointCloud 
+                point_cloud="{point_cloud_data}"
+                name="capture_point_cloud"/>
+            
+            <!-- 步骤3: 更新环境障碍物（待实现） -->
+            <!-- <UpdateOctomap point_cloud="{point_cloud_data}" name="update_octomap"/> -->
+            
+            <!-- 步骤4: 移动到位姿1（待定义） -->
+            <!-- <MoveToNamedPose pose_name="pose1" name="move_to_pose1"/> -->
+            
+            <!-- 步骤5: 避障移动到位姿2（待定义） -->
+            <!-- <MoveToNamedPose pose_name="pose2" name="move_to_pose2"/> -->
+            
+            <!-- 步骤6: 返回Home位姿 -->
+            <MoveToNamedPose 
+                pose_name="home"
+                name="move_to_home"/>
+            
+        </Sequence>
+    </BehaviorTree>
+</root>

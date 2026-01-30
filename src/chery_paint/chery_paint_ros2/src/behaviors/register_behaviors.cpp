@@ -12,6 +12,7 @@ void registerBehaviors(BT::BehaviorTreeFactory &factory)
     factory.registerNodeType<MoveToNamedPose>("MoveToNamedPose");
     factory.registerNodeType<ExecutePaintTrajectory>("ExecutePaintTrajectory");
     factory.registerNodeType<DelayAction>("WaitSeconds");
+    factory.registerNodeType<CapturePointCloud>("CapturePointCloud");
     // 注意：内置Delay是装饰器节点需要子节点，我们的WaitSeconds是Action节点
     
     // GetPaintTrajectory 需要 node 参数，通过 registerBuilder 注册

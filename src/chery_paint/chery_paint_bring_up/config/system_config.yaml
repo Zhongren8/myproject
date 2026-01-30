@@ -28,7 +28,7 @@
       # 相机参数组（User Set）
       camera_user_set: "default"
       # 最大拍照频率 (Hz)，实际频率受硬件限制
-      max_rate: 10.0
+      max_rate: 0.5
       # 是否获取彩色图像（调用 /capture_color_image 服务）
       enable_color_image: true
       # 是否获取深度图像（调用 /capture_depth_map 服务）

@@ -14,6 +14,7 @@
   <depend>rclcpp_action</depend>
   <depend>std_msgs</depend>
   <depend>geometry_msgs</depend>
+  <depend>sensor_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>shape_msgs</depend>
   <depend>moveit_msgs</depend>
@@ -33,6 +34,7 @@
 
   <!-- 消息接口 -->
   <depend>chery_paint_msg</depend>
+  <depend>mecheye_ros_interface</depend>
   
   <!-- 工具包 -->
   <depend>ament_index_cpp</depend>
