@@ -205,12 +205,12 @@ private:
         if (bt_xml_dir_.empty())
         {
             std::string install_prefix = ament_index_cpp::get_package_share_directory("chery_paint_ros2");
-            bt_xml_dir_ = install_prefix + "/behaviors";
+            bt_xml_dir_ = install_prefix + "/tasks";
         }
 
         RCLCPP_INFO(get_logger(), "配置参数:");
         RCLCPP_INFO(get_logger(), "  轨迹文件: %s", trajectory_file_path_.c_str());
-        RCLCPP_INFO(get_logger(), "  行为树目录: %s", bt_xml_dir_.c_str());
+        RCLCPP_INFO(get_logger(), "  行为树任务目录: %s", bt_xml_dir_.c_str());
         RCLCPP_INFO(get_logger(), "  Groot2监控: %s (端口:%d)",
                     groot_monitoring_ ? "已启用" : "未启用", groot_port_);
     }

@@ -17,5 +17,9 @@
         <Action ID="WaitSeconds">
             <input_port name="delay_seconds" type="double" default="1.000000">延时秒数</input_port>
         </Action>
+        <Action ID="ToggleTrajectoryRecording">
+            <input_port name="command" type="std::string">控制命令（start/stop/reset/save_to_file）</input_port>
+            <input_port name="timeout" type="double" default="5.000000">服务超时时间（秒）</input_port>
+        </Action>
     </TreeNodesModel>
 </root>

@@ -78,7 +78,7 @@ chery_paint_ros2/
 │   │   - 笛卡尔轨迹规划与执行
 │   │   - 速度调制
 │   │
-│   ├── moveit_scene_setup_node.cpp       # 场景设置节点
+│   ├── scene_trajectory_node.cpp         # 场景设置与轨迹记录节点
 │   │
 │   └── [Mech-Eye Camera]                 # 相机集成（外部包）
 │       - mecheye_ros_interface           # Mech-Eye ROS2 接口
@@ -92,7 +92,7 @@ chery_paint_ros2/
 │       ├── delay_action.cpp              # 延时行为
 │       └── register_behaviors.cpp        # 行为注册工厂
 │
-├── behaviors/                            # XML 行为树定义
+├── tasks/                                # XML 行为树任务定义
 │   ├── paint_task.xml                    # 喷漆任务
 │   ├── reset_task.xml                    # 复位任务
 │   ├── test_task.xml                     # 测试任务
@@ -208,7 +208,7 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 
 ### 1. 标准喷漆任务 (paint)
 
-**文件**: `behaviors/paint_task.xml`
+**文件**: `tasks/paint_task.xml`
 
 ```xml
 <root BTCPP_format="4">
@@ -226,15 +226,24 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
           timeout="10.0"
           waypoints="{paint_waypoints}"/>
       
-      <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
+      <!-- 4. 开始轨迹记录 -->
+      <ToggleTrajectoryRecording command="start" timeout="5.0"/>
+      
+      <!-- 5. 执行喷漆轨迹（从黑板获取轨迹点） -->
       <ExecutePaintTrajectory 
           waypoints="{paint_waypoints}"
           cartesian_speed="0.05"/>
       
-      <!-- 5. 等待稳定 -->
+      <!-- 6. 保存轨迹到文件 -->
+      <ToggleTrajectoryRecording command="save_to_file" timeout="5.0"/>
+      
+      <!-- 7. 停止轨迹记录 -->
+      <ToggleTrajectoryRecording command="stop" timeout="5.0"/>
+      
+      <!-- 8. 等待稳定 -->
       <WaitSeconds delay_seconds="1.0"/>
       
-      <!-- 6. 返回Home位姿 -->
+      <!-- 9. 返回Home位姿 -->
       <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
     </Sequence>
   </BehaviorTree>
@@ -247,14 +256,17 @@ PaintTask (Sequence)
 ├── 1. MoveToNamedPose    - 移动到预喷漆位姿 (pre_paint)
 ├── 2. WaitSeconds        - 延时1秒稳定
 ├── 3. GetPaintTrajectory - 通过服务获取轨迹数据
-├── 4. ExecutePaintTraj   - 执行喷漆轨迹跟随
-├── 5. WaitSeconds        - 延时1秒完成
-└── 6. MoveToNamedPose    - 移动到Home位姿
+├── 4. ToggleTrajectoryRecording - 开始记录末端轨迹
+├── 5. ExecutePaintTraj   - 执行喷漆轨迹跟随
+├── 6. ToggleTrajectoryRecording - 保存轨迹到文件
+├── 7. ToggleTrajectoryRecording - 停止轨迹记录
+├── 8. WaitSeconds        - 延时1秒完成
+└── 9. MoveToNamedPose    - 移动到Home位姿
 ```
 
 ### 2. 复位任务 (reset)
 
-**文件**: `behaviors/reset_task.xml`
+**文件**: `tasks/reset_task.xml`
 
 ```xml
 <root main_tree_to_execute="ResetTask">
@@ -268,7 +280,7 @@ PaintTask (Sequence)
 
 ### 3. 测试任务 (test)
 
-**文件**: `behaviors/test_task.xml`
+**文件**: `tasks/test_task.xml`
 
 依次访问各个位姿进行系统测试：
 
@@ -331,7 +343,32 @@ TestTask (Sequence)
 - 自动添加退出点（z轴+10cm）
 - 异步执行
 
-### 4. WaitSeconds
+### 4. ToggleTrajectoryRecording
+
+**功能**: 控制末端轨迹记录（开始/停止/重置/保存）
+
+**参数**:
+- `command` (string): 控制命令（start/stop/reset/save_to_file）
+- `timeout` (double): 服务超时时间（秒），默认5.0
+
+**实现**: `src/behaviors/toggle_trajectory_recording.cpp`
+
+**支持的命令**:
+| 命令 | 功能 |
+|------|------|
+| `start` | 开始记录末端轨迹（50Hz采样） |
+| `stop` | 停止记录，输出已记录点数 |
+| `reset` | 清空已记录的轨迹数据 |
+| `save_to_file` | 保存轨迹到CSV文件 |
+
+**保存格式**: 
+- 路径: `/home/xuhongwei/AUBO_i10/trajectory/<MMDDHHmm>/tracking_data_<timestamp>.csv`
+- CSV表头: `timestamp,x,y,z,roll,pitch,yaw`
+- 时间戳: 原始ROS时间（秒）
+- 位置: 米(m)
+- 姿态: 弧度(rad)
+
+### 5. WaitSeconds
 
 **功能**: 延时行为，用于位姿稳定或流程控制
 
@@ -398,16 +435,16 @@ TestTask (Sequence)
     # 任务配置
     tasks:
       paint:
-        tree_file: "behaviors/paint_task.xml"
+        tree_file: "tasks/paint_task.xml"
         loop: false
       paint_loop:
-        tree_file: "behaviors/paint_task.xml"
+        tree_file: "tasks/paint_task.xml"
         loop: true
       reset:
-        tree_file: "behaviors/reset_task.xml"
+        tree_file: "tasks/reset_task.xml"
         loop: false
       test:
-        tree_file: "behaviors/test_task.xml"
+        tree_file: "tasks/test_task.xml"
         loop: false
 ```
 
@@ -616,6 +653,7 @@ geometry_msgs/Pose[] waypoints  # 轨迹点数组
 | 服务 | 类型 | 说明 |
 |------|------|------|
 | `~/send_command` | chery_paint_msg/SendCommand | 接收控制命令 |
+| `/trajectory_control` | chery_paint_msg/SendCommand | 轨迹记录控制 |
 
 ### 调用服务
 
@@ -697,7 +735,7 @@ add_library(paint_behaviors SHARED
 
 ### 添加新任务（XML）
 
-在 `behaviors/` 目录中创建新的 XML 文件：
+在 `tasks/` 目录中创建新的 XML 文件：
 
 ```xml
 <!-- my_custom_task.xml -->
@@ -725,7 +763,7 @@ void sendCommandCallback(
   std::string command = request->command;
   
   if (command == "my_custom") {
-    current_task_file_ = "behaviors/my_custom_task.xml";
+    current_task_file_ = "tasks/my_custom_task.xml";
     loop_mode_ = false;
     loadAndStartTask();
     response->success = true;
@@ -737,7 +775,7 @@ void sendCommandCallback(
 
 ### Groot2 节点模型
 
-如果添加了新行为，更新 `behaviors/tree_nodes_model.xml`：
+如果添加了新行为，更新 `tasks/tree_nodes_model.xml`：
 
 ```xml
 <TreeNodesModel>
@@ -774,7 +812,7 @@ chery_paint/
 │   │   ├── paint_bt_node.cpp           # 行为树管理节点
 │   │   ├── trajectory_server_node.cpp  # 轨迹服务器节点
 │   │   ├── moveit_interface.cpp        # MoveIt2 封装接口
-│   │   ├── moveit_scene_setup_node.cpp # 场景设置节点
+│   │   ├── scene_trajectory_node.cpp   # 场景设置与轨迹记录节点
 │   │   └── behaviors/                  # 行为节点实现
 │   │       ├── move_to_named_pose.cpp
 │   │       ├── get_paint_trajectory.cpp
@@ -784,7 +822,7 @@ chery_paint/
 │   ├── include/chery_paint_ros2/
 │   │   ├── behaviors.hpp               # 行为基类定义
 │   │   └── moveit_interface.hpp        # MoveIt2 接口类
-│   ├── behaviors/                      # XML 行为树定义
+│   ├── tasks/                          # XML 行为树任务定义
 │   │   ├── paint_task.xml
 │   │   ├── reset_task.xml
 │   │   ├── test_task.xml
@@ -938,7 +976,7 @@ pkill -9 paint_bt_node
 - ✅ **Groot2 支持**: 实时行为树可视化监控
 - ✅ **性能优化**: C++ 实现，显著提升执行效率
 - ✅ **配置分离**: system_config.yaml + task_config.yaml
-- ✅ **场景设置节点**: moveit_scene_setup_node.cpp
+- ✅ **场景与轨迹节点**: scene_trajectory_node.cpp（场景设置+轨迹记录）
 - ✅ **轨迹服务器**: trajectory_server_node 提供轨迹数据
 - ✅ **可配置速度**: cartesian_speed 参数支持动态调节
 

@@ -376,11 +376,11 @@ def generate_launch_description():
         arguments=["0.0", "0.0", "0.0", "0.0", "0.0", "0.0", "world", "base_link"],
     )
 
-    # 场景设置节点（添加障碍物）- 使用本包的moveit_scene_setup_node
-    scene_setup_node = Node(
+    # 场景设置与轨迹记录节点
+    scene_trajectory_node = Node(
         package="chery_paint_ros2",
-        executable="moveit_scene_setup_node",
-        name="moveit_scene_setup_node",
+        executable="scene_trajectory_node",
+        name="scene_trajectory_node",
         output="screen",
     )
 
@@ -409,14 +409,14 @@ def generate_launch_description():
         actions=[move_group_node],
     )
 
-    # 当MoveGroup启动后，再启动场景设置（事件驱动）
-    scene_setup_after_move_group = RegisterEventHandler(
+    # 当MoveGroup启动后，再启动场景与轨迹节点（事件驱动）
+    scene_trajectory_after_move_group = RegisterEventHandler(
         event_handler=OnProcessStart(
             target_action=move_group_node,
             on_start=[
                 TimerAction(
                     period=8.0,  # MoveGroup启动后8秒（增加等待时间，确保MoveGroup完全就绪）
-                    actions=[scene_setup_node],
+                    actions=[scene_trajectory_node],
                 )
             ],
         )
@@ -449,7 +449,7 @@ def generate_launch_description():
         # MoveIt2相关（延迟启动，确保控制器已就绪）
         delayed_move_group,                     # 30s: 确保joint_states已发布（增加到30秒）
         # 事件驱动启动（在MoveGroup启动后）
-        scene_setup_after_move_group,           # 38s: MoveGroup完全就绪后
+        scene_trajectory_after_move_group,      # 38s: MoveGroup完全就绪后
         rviz_after_move_group,                  # 35s: MoveGroup基本就绪后
     ]
 

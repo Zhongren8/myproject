@@ -58,6 +58,12 @@ ros2 launch chery_paint_bring_up bt_node.launch.py
 # 终端3: 发送喷漆命令
 ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
 
+# 手动控制轨迹记录（可选，喷漆任务会自动记录）
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'start'}"   # 开始记录
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'stop'}"    # 停止记录
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'save_to_file'}"  # 保存到文件
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'reset'}"   # 重置轨迹
+
 # 查看相机话题
 ros2 topic list | grep mechmind
 
@@ -77,6 +83,7 @@ ros2 topic list | grep mechmind
 - ⚡ 可配置速度参数（cartesian_speed）
 - 📷 Mech-Eye 3D 相机集成（点云/深度/彩色图像）
 - 🔗 手眼标定TF自动发布（Eye-in-Hand）
+- 📝 **末端轨迹记录**（自动记录并保存到CSV）
 
 详细文档：[src/chery_paint/README.md](src/chery_paint/README.md)
 
@@ -131,6 +138,35 @@ double joint_speed = 0.1;  // rad/s，可调整：0.05=更慢，0.2=更快
 - ✅ 已执行 `source install/setup.bash`
 
 ### 轨迹分析工具
+
+**0. 喷漆任务自动记录**
+
+喷漆行为树任务会**自动记录末端轨迹**并保存到文件：
+```bash
+# 执行喷漆任务（自动记录轨迹）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'paint'}"
+
+# 轨迹自动保存到: /home/xuhongwei/AUBO_i10/trajectory/<MMDDHHmm>/tracking_data_<timestamp>.csv
+# 格式: timestamp,x,y,z,roll,pitch,yaw
+# - timestamp: 原始ROS时间戳（秒）
+# - x,y,z: 位置（米）
+# - roll,pitch,yaw: 姿态（弧度）
+```
+
+**手动控制轨迹记录服务：**
+```bash
+# 开始记录（50Hz采样）
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'start'}"
+
+# 停止记录
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'stop'}"
+
+# 保存到CSV文件
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'save_to_file'}"
+
+# 清空轨迹数据
+ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command: 'reset'}"
+```
 
 **1. 滑动窗口误差分析**
 ```bash
@@ -200,7 +236,7 @@ AUBO_i10/
 │       │   ├── src/
 │       │   │   ├── paint_bt_node.cpp              # 行为树管理节点（多线程）
 │       │   │   ├── moveit_interface.cpp           # MoveIt2 封装（线程安全）
-│       │   │   ├── moveit_scene_setup_node.cpp    # 场景设置
+│       │   │   ├── scene_trajectory_node.cpp      # 场景设置与轨迹记录
 │       │   │   ├── trajectory_server_node.cpp     # 轨迹服务器节点（加载CSV）
 │       │   │   └── behaviors/                     # 行为节点实现
 │       │   │       ├── move_to_named_pose.cpp
@@ -211,7 +247,7 @@ AUBO_i10/
 │       │   ├── include/chery_paint_ros2/
 │       │   │   ├── behaviors.hpp                  # 行为基类定义
 │       │   │   └── moveit_interface.hpp           # MoveIt2 接口类
-│       │   ├── behaviors/                         # XML 行为树定义
+│       │   ├── tasks/                         # XML 行为树任务定义
 │       │   │   ├── paint_task.xml                 # 喷漆任务
 │       │   │   ├── reset_task.xml                 # 复位任务
 │       │   │   ├── test_task.xml                  # 测试任务
@@ -398,7 +434,7 @@ ros2 topic echo /move_group/status
 # 查看规划场景信息（障碍物）
 ros2 topic echo /monitored_planning_scene
 
-# 查看末端轨迹（由scene_setup_node发布）
+# 查看末端轨迹（由scene_trajectory_node发布）
 ros2 topic echo /ee_trajectory
 
 # 查看控制器列表
@@ -413,8 +449,8 @@ ros2 run tf2_tools view_frames
 # 测试机械臂网络连接
 ping 192.168.1.60
 
-# 单独测试场景配置节点
-ros2 run aubo_i10_moveit_control scene_setup_node
+# 单独测试场景与轨迹节点
+ros2 run chery_paint_ros2 scene_trajectory_node
 ```
 
 ---
@@ -436,7 +472,7 @@ ros2 run aubo_i10_moveit_control scene_setup_node
 **问题**：运动规划失败，机械臂不动
 
 **解决方案**：
-- **检查障碍物**：在RViz中确认 scene_setup_node 已成功添加桌子和墙壁
+- **检查障碖物**：在RViz中确认 scene_trajectory_node 已成功添加桌子和墙壁
 - **检查目标位置**：确保不在障碍物内部或工作空间外
 - **增加规划时间**：TRRT算法默认10秒，可在代码中调整
 - **查看RViz错误信息**：Motion Planning面板会显示详细失败原因
@@ -448,14 +484,14 @@ ros2 run aubo_i10_moveit_control scene_setup_node
 
 **解决方案**：
 ```bash
-# 检查scene_setup_node是否运行
-ros2 node list | grep scene_setup
+# 检查scene_trajectory_node是否运行
+ros2 node list | grep scene_trajectory
 
 # 查看场景话题
 ros2 topic echo /monitored_planning_scene --once
 
-# 重启场景配置节点
-ros2 run aubo_i10_moveit_control scene_setup_node
+# 重启场景与轨迹节点
+ros2 run chery_paint_ros2 scene_trajectory_node
 ```
 
 ### 4. 编译错误
@@ -496,9 +532,9 @@ colcon build
 ### 架构设计原则
 
 本项目采用**最小化封装**原则：
-1. **环境配置在Launch层**：障碍物、规划器、超时等参数由launch文件和scene_setup_node统一管理
+1. **环境配置在Launch层**：障碖物、规划器、超时等参数由launch文件和scene_trajectory_node统一管理
 2. **控制逻辑用标准API**：业务代码直接使用MoveIt2原生接口，无需自定义封装
-3. **关注点分离**：场景配置（scene_setup_node）与运动控制（basic_control等）分离
+3. **关注点分离**：场景配置与轨迹记录（scene_trajectory_node）与运动控制（basic_control等）分离
 
 ### 项目状态
 
@@ -514,7 +550,7 @@ colcon build
 
 | 配置项 | 配置位置 | 说明 |
 |--------|----------|------|
-| **障碍物** | `scene_setup_node.cpp` | 桌子、墙壁等固定障碍物 |
+| **障碖物** | `scene_trajectory_node.cpp` | 桌子、墙壁等固定障碖物 |
 | **规划器** | `ompl_planning.yaml` | 默认TRRT，适合障碍物环境 |
 | **规划超时** | `launch文件` | MoveGroup参数（10秒） |
 | **速度限制** | `控制程序` | 各程序根据需求设置 |

@@ -24,9 +24,9 @@
     # ========== 行为树配置 ==========
     # 留空则使用安装目录（需要编译）
     # 设置为源码目录可实现修改后立即生效（开发模式）
-    # 开发模式：bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/behaviors"
+    # 开发模式：bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/tasks"
     # 生产模式：bt_xml_dir: ""
-    bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/behaviors"
+    bt_xml_dir: "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_ros2/tasks"
 
     # ========== Groot2 可视化监控 ==========
     # 启用后可以用 Groot2 实时查看行为树执行状态

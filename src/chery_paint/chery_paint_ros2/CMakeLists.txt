@@ -42,6 +42,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/move_to_named_pose.cpp
   src/behaviors/execute_paint_trajectory.cpp
   src/behaviors/get_paint_trajectory.cpp
+  src/behaviors/toggle_trajectory_recording.cpp
   src/behaviors/delay_action.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
@@ -84,12 +85,12 @@ ament_target_dependencies(paint_bt_node
 )
 
 # ============================================================================
-# 场景设置节点
+# 场景设置与轨迹记录节点
 # ============================================================================
-add_executable(moveit_scene_setup_node
-  src/moveit_scene_setup_node.cpp
+add_executable(scene_trajectory_node
+  src/scene_trajectory_node.cpp
 )
-ament_target_dependencies(moveit_scene_setup_node
+ament_target_dependencies(scene_trajectory_node
   rclcpp
   std_msgs
   geometry_msgs
@@ -100,6 +101,7 @@ ament_target_dependencies(moveit_scene_setup_node
   tf2
   tf2_ros
   tf2_geometry_msgs
+  chery_paint_msg
 )
 
 # ============================================================================
@@ -149,7 +151,7 @@ install(TARGETS paint_behaviors
 
 install(TARGETS 
   paint_bt_node 
-  moveit_scene_setup_node 
+  scene_trajectory_node 
   trajectory_server_node
   camera_capture_node
   image_collector
@@ -160,8 +162,8 @@ install(DIRECTORY include/
   DESTINATION include
 )
 
-install(DIRECTORY behaviors/
-  DESTINATION share/${PROJECT_NAME}/behaviors
+install(DIRECTORY tasks/
+  DESTINATION share/${PROJECT_NAME}/tasks
 )
 
 if(BUILD_TESTING)

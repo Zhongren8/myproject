@@ -18,6 +18,7 @@
 
 #include "chery_paint_ros2/moveit_interface.hpp"
 #include "chery_paint_msg/srv/get_paint_trajectory.hpp"
+#include "chery_paint_msg/srv/send_command.hpp"
 
 #include <string>
 #include <vector>
@@ -103,7 +104,47 @@ private:
 }  // namespace chery_paint
 
 // ============================================================================
-// 行为3: 执行喷漆轨迹
+// 行为3: 轨迹记录控制
+// ============================================================================
+
+namespace chery_paint
+{
+
+/**
+ * @brief 控制轨迹记录的行为
+ *
+ * 通过服务调用控制轨迹记录节点的记录行为（开始/停止/重置）。
+ *
+ * 输入端口:
+ *   - command: 控制命令（start/stop/reset）
+ *   - timeout: 服务超时时间（秒），默认5.0
+ */
+class ToggleTrajectoryRecording : public BT::StatefulActionNode
+{
+public:
+    ToggleTrajectoryRecording(const std::string &name, 
+                              const BT::NodeConfig &config,
+                              rclcpp::Node::SharedPtr node);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus onStart() override;
+    BT::NodeStatus onRunning() override;
+    void onHalted() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    rclcpp::Client<chery_paint_msg::srv::SendCommand>::SharedPtr client_;
+    std::string command_;
+    double service_timeout_;
+    std::chrono::steady_clock::time_point request_time_;
+    std::shared_future<chery_paint_msg::srv::SendCommand::Response::SharedPtr> future_result_;
+};
+
+}  // namespace chery_paint
+
+// ============================================================================
+// 行为4: 执行喷漆轨迹
 // ============================================================================
 
 /**
@@ -138,7 +179,7 @@ private:
 };
 
 // ============================================================================
-// 行为4: 延时动作
+// 行为5: 延时动作
 // ============================================================================
 
 /**
