@@ -35,8 +35,122 @@
 - 📡 **服务接口**: SendCommand 服务控制
 - 🧵 **多线程架构**: MultiThreadedExecutor + 独立 MoveIt 线程
 - 🔌 **服务通信**: GetPaintTrajectory 服务提供轨迹数据
-- ⚡ **可配置速度**: cartesian_speed 参数支持动态调节- 📷 **视觉系统**: Mech-Eye 3D 相机集成，实时点云/深度/彩色图像
-### 快速启动
+- ⚡ **可配置速度**: cartesian_speed 参数支持动态调节
+- 📷 **视觉系统**: Mech-Eye 3D 相机集成，实时点云/深度/彩色图像
+- 📝 **轨迹记录**: 末端轨迹自动记录（7种控制命令）
+- 🌐 **网络自适应**: WiFi模式下自动降低控制频率避免抖动
+- 👁️ **点云感知**: 支持相机触发拍照和点云数据获取
+
+---
+
+## 💻 系统要求
+
+### 硬件要求
+- **机械臂**: AUBO i10（或兼容型号）
+- **相机**: Mech-Mind Mech-Eye 3D 相机（末端安装）
+- **网络**: 千兆有线网络（推荐）或 WiFi（配置网络模式）
+- **计算平台**: x86_64 架构，建议 8GB+ 内存
+
+### 软件要求
+- **OS**: Ubuntu 22.04 LTS
+- **ROS2**: Humble Hawksbill
+- **Mech-Eye SDK**: 2.5.4+
+
+---
+
+## 📦 依赖安装
+
+### 1. 系统依赖包
+
+> **注意**: 详细的系统依赖安装请参考根目录 [README.md](/home/xuhongwei/AUBO_i10/README.md#-系统依赖安装)
+
+**快速安装命令** (Ubuntu 22.04):
+
+```bash
+# ROS2 Humble 基础组件
+sudo apt install -y \
+    ros-humble-desktop \
+    ros-humble-ros2-control \
+    ros-humble-ros2-controllers \
+    ros-humble-controller-manager
+
+# MoveIt2 核心
+sudo apt install -y \
+    ros-humble-moveit \
+    ros-humble-moveit-ros-planning-interface \
+    ros-humble-moveit-core \
+    ros-humble-moveit-visual-tools \
+    ros-humble-moveit-planners
+
+# 行为树框架
+sudo apt install -y \
+    ros-humble-behaviortree-cpp-v3
+
+# 图像和点云处理
+sudo apt install -y \
+    ros-humble-cv-bridge \
+    ros-humble-sensor-msgs \
+    ros-humble-pcl-conversions \
+    libopencv-dev \
+    libpcl-dev
+
+# TF2 变换库
+sudo apt install -y \
+    ros-humble-tf2 \
+    ros-humble-tf2-ros \
+    ros-humble-tf2-geometry-msgs
+
+# Python 依赖（轨迹分析）
+pip3 install numpy pandas matplotlib scipy
+
+# 网络工具
+sudo apt install -y net-tools iputils-ping
+```
+
+### 2. Mech-Eye SDK
+
+```bash
+# 1. 从梅卡曼德官网下载 Mech-Eye SDK 2.5.4+
+#    https://www.mech-mind.com/download/
+
+# 2. 安装 SDK
+sudo dpkg -i MechEye-2.5.4-Linux-x86_64.deb
+
+# 3. 验证安装
+ls /opt/mech-mind/mech-eye-sdk/
+```
+
+### 3. Groot2（可选 - 行为树可视化）
+
+```bash
+# 下载 Groot2
+# https://www.behaviortree.dev/groot/
+
+# 运行（无需安装）
+chmod +x Groot2
+./Groot2
+```
+
+---
+
+## 🏗️ 编译系统
+
+```bash
+cd /home/xuhongwei/AUBO_i10
+
+# 编译所有 chery_paint 包
+colcon build --packages-select \
+    chery_paint_msg \
+    chery_paint_ros2 \
+    chery_paint_bring_up
+
+# 刷新环境
+source install/setup.bash
+```
+
+---
+
+## 🚀 快速启动
 
 ```bash
 # 编译

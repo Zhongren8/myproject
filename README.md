@@ -11,6 +11,142 @@
 - 📈 轨迹跟踪分析（位置与姿态误差分析）
 - 🌳 **C++ BehaviorTree.CPP 喷漆系统**（Groot2 可视化 + 多线程架构）
 - 📷 **Mech-Eye 3D 相机集成**（点云/深度/彩色图像 + 手眼标定）
+- 🌐 **WiFi/有线网络自适应控制**（动态调整控制频率）
+- 📝 **末端轨迹自动记录**（CSV格式，含位姿数据）
+
+---
+
+## 💻 系统要求
+
+### 操作系统
+- **Ubuntu 22.04 LTS** (Jammy Jellyfish)
+- Linux Kernel 5.15+
+
+### ROS2 版本
+- **ROS2 Humble Hawksbill**
+
+---
+
+## 📦 依赖安装
+
+### 1. 系统依赖包
+
+```bash
+# 更新包列表
+sudo apt update
+
+# ROS2 Humble 基础组件
+sudo apt install -y \
+    ros-humble-desktop \
+    ros-humble-ros-base \
+    ros-humble-ros2-control \
+    ros-humble-ros2-controllers \
+    ros-humble-controller-manager \
+    ros-humble-joint-state-publisher \
+    ros-humble-joint-state-publisher-gui \
+    ros-humble-robot-state-publisher \
+    ros-humble-xacro
+
+# MoveIt2 核心
+sudo apt install -y \
+    ros-humble-moveit \
+    ros-humble-moveit-ros-planning-interface \
+    ros-humble-moveit-core \
+    ros-humble-moveit-visual-tools \
+    ros-humble-moveit-planners \
+    ros-humble-moveit-simple-controller-manager
+
+# TF2 变换库
+sudo apt install -y \
+    ros-humble-tf2 \
+    ros-humble-tf2-ros \
+    ros-humble-tf2-geometry-msgs \
+    ros-humble-tf2-eigen
+
+# 行为树框架
+sudo apt install -y \
+    ros-humble-behaviortree-cpp-v3
+
+# 图像处理和点云处理
+sudo apt install -y \
+    ros-humble-cv-bridge \
+    ros-humble-image-transport \
+    ros-humble-sensor-msgs \
+    libopencv-dev \
+    python3-opencv
+
+# PCL点云库（用于点云处理）
+sudo apt install -y \
+    libpcl-dev \
+    ros-humble-pcl-conversions \
+    ros-humble-pcl-ros
+
+# 可视化工具
+sudo apt install -y \
+    ros-humble-rviz2 \
+    ros-humble-rqt \
+    ros-humble-rqt-common-plugins
+
+# 构建工具
+sudo apt install -y \
+    python3-colcon-common-extensions \
+    python3-rosdep \
+    python3-vcstool \
+    git \
+    cmake \
+    build-essential
+
+# Python 依赖（用于轨迹分析）
+sudo apt install -y \
+    python3-pip \
+    python3-numpy \
+    python3-matplotlib \
+    python3-pandas \
+    python3-scipy
+
+# 网络工具（用于机器人连接测试）
+sudo apt install -y \
+    net-tools \
+    iputils-ping \
+    curl
+```
+
+### 2. Mech-Eye 3D 相机 SDK
+
+```bash
+# 安装 Mech-Eye SDK 2.5.4+（必需）
+# 1. 从梅卡曼德官网下载 Mech-Eye SDK
+#    https://www.mech-mind.com/download/
+
+# 2. 安装SDK（根据官方文档）
+sudo dpkg -i MechEye-2.5.4-Linux-x86_64.deb
+
+# 3. 验证安装
+ls /opt/mech-mind/mech-eye-sdk/
+```
+
+### 3. Groot2（行为树可视化工具 - 可选）
+
+```bash
+# 下载 Groot2
+# 地址: https://www.behaviortree.dev/groot/
+
+# 解压并运行（无需安装）
+chmod +x Groot2
+./Groot2
+```
+
+### 4. rosdep 初始化（如果首次安装ROS2）
+
+```bash
+# 初始化 rosdep
+sudo rosdep init
+rosdep update
+
+# 安装工作空间依赖
+cd /home/xuhongwei/AUBO_i10
+rosdep install --from-paths src --ignore-src -r -y
+```
 
 ---
 
