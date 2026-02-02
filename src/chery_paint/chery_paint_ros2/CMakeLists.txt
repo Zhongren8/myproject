@@ -50,6 +50,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/toggle_trajectory_recording.cpp
   src/behaviors/delay_action.cpp
   src/behaviors/capture_point_cloud.cpp
+  src/behaviors/capture_color_image.cpp
   src/behaviors/save_point_cloud.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
@@ -72,6 +73,8 @@ ament_target_dependencies(paint_behaviors
   chery_paint_msg
   mecheye_ros_interface
   pcl_conversions
+  cv_bridge
+  OpenCV
 )
 
 # ============================================================================

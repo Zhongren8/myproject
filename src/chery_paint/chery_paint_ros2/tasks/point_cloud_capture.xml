@@ -5,10 +5,10 @@
     
     流程：
     1. 移动到左拍照位姿
-    2. 获取左侧点云数据
+    2. 获取左侧点云数据和彩色图像
     3. 移动到右拍照位姿
-    4. 获取右侧点云数据
-    5. 将两个点云数据保存至本地（以日期时间命名文件夹）
+    4. 获取右侧点云数据和彩色图像
+    5. 将点云和彩色图像保存至本地（以日期时间命名文件夹）
     -->
     
     <BehaviorTree ID="PointCloudCaptureTask">
@@ -17,27 +17,43 @@
             <!-- 步骤1: 移动到左侧拍照位姿 -->
             <MoveToNamedPose 
                 pose_name="point_cloud_capture_left"
+                velocity_scale="0.5"
+                acceleration_scale="0.5"
                 name="move_to_left_capture_pose"/>
             
-            <!-- 步骤2: 获取左侧点云数据 -->
+            <!-- 步骤2a: 获取左侧点云数据 -->
             <CapturePointCloud 
                 point_cloud="{left_point_cloud}"
                 name="capture_left_point_cloud"/>
             
+            <!-- 步骤2b: 获取左侧彩色图像 -->
+            <CaptureColorImage 
+                color_image="{left_color_image}"
+                name="capture_left_color_image"/>
+            
             <!-- 步骤3: 移动到右侧拍照位姿 -->
             <MoveToNamedPose 
                 pose_name="point_cloud_capture_right"
+                velocity_scale="0.5"
+                acceleration_scale="0.5"
                 name="move_to_right_capture_pose"/>
             
-            <!-- 步骤4: 获取右侧点云数据 -->
+            <!-- 步骤4a: 获取右侧点云数据 -->
             <CapturePointCloud 
                 point_cloud="{right_point_cloud}"
                 name="capture_right_point_cloud"/>
             
-            <!-- 步骤5: 保存点云到本地文件 -->
+            <!-- 步骤4b: 获取右侧彩色图像 -->
+            <CaptureColorImage 
+                color_image="{right_color_image}"
+                name="capture_right_color_image"/>
+            
+            <!-- 步骤5: 保存点云和彩色图像到本地文件 -->
             <SavePointCloud
                 left_point_cloud="{left_point_cloud}"
                 right_point_cloud="{right_point_cloud}"
+                left_color_image="{left_color_image}"
+                right_color_image="{right_color_image}"
                 save_directory="/home/xuhongwei/AUBO_i10/point_cloud_data"
                 name="save_point_clouds"/>
             

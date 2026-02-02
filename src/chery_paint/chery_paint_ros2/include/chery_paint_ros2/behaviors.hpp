@@ -16,7 +16,9 @@
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/image.hpp>
 #include <mecheye_ros_interface/srv/capture_textured_point_cloud.hpp>
+#include <mecheye_ros_interface/srv/capture_color_image.hpp>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 
@@ -255,6 +257,49 @@ private:
 };
 
 // ============================================================================
+// 行为: 获取彩色图像
+// ============================================================================
+
+/**
+ * @brief 获取彩色图像的行为
+ *
+ * 触发相机拍照并获取最新的彩色图像数据。
+ * 1. 订阅 /mechmind/color_image 话题
+ * 2. 调用 /capture_color_image 服务触发相机拍照
+ * 3. 等待新的图像数据到达
+ *
+ * 输出端口:
+ *   - color_image: sensor_msgs::msg::Image::SharedPtr (彩色图像数据)
+ *
+ * 黑板变量:
+ *   - node: rclcpp::Node::SharedPtr
+ */
+class CaptureColorImage : public BT::StatefulActionNode
+{
+public:
+    CaptureColorImage(const std::string &name, const BT::NodeConfig &config);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus onStart() override;
+    BT::NodeStatus onRunning() override;
+    void onHalted() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
+    rclcpp::Client<mecheye_ros_interface::srv::CaptureColorImage>::SharedPtr capture_client_;
+    
+    sensor_msgs::msg::Image::SharedPtr latest_image_;
+    std::chrono::steady_clock::time_point service_request_time_;
+    bool image_received_;
+    bool service_called_;
+    std::shared_future<mecheye_ros_interface::srv::CaptureColorImage::Response::SharedPtr> future_result_;
+    
+    void colorImageCallback(const sensor_msgs::msg::Image::SharedPtr msg);
+};
+
+// ============================================================================
 // 行为6: 保存点云到本地文件
 // ============================================================================
 
@@ -286,6 +331,9 @@ private:
     bool createDirectory(const std::string &path);
     bool savePointCloudToPCD(
         const sensor_msgs::msg::PointCloud2::SharedPtr &cloud_msg,
+        const std::string &filename);
+    bool saveColorImageToPNG(
+        const sensor_msgs::msg::Image::SharedPtr &image_msg,
         const std::string &filename);
     bool visualizeAndConfirm(
         const sensor_msgs::msg::PointCloud2::SharedPtr &left_cloud_msg,

@@ -1,11 +1,12 @@
 /**
  * @file save_point_cloud.cpp
- * @brief 保存点云到本地文件的行为实现
+ * @brief 保存点云和彩色图像到本地文件的行为实现
  * 
  * 功能：
- * 1. 从黑板读取两个点云数据（左、右）
+ * 1. 从黑板读取两个点云数据（左、右）和两个彩色图像（左、右）
  * 2. 创建以日期时间命名的文件夹
- * 3. 保存点云为 PCD 文件（left.pcd, right.pcd）
+ * 3. 保存点云为 PCD 文件（left_point_cloud.pcd, right_point_cloud.pcd）
+ * 4. 保存彩色图像为 PNG 文件（left_image.png, right_image.png）
  */
 
 #include "chery_paint_ros2/behaviors.hpp"
@@ -15,6 +16,8 @@
 #include <pcl_conversions/pcl_conversions.h>
 #include <pcl/visualization/pcl_visualizer.h>
 #include <pcl/filters/uniform_sampling.h>
+#include <cv_bridge/cv_bridge.h>
+#include <opencv2/opencv.hpp>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <iomanip>
@@ -24,7 +27,6 @@
 #include <algorithm>
 #include <thread>
 #include <atomic>
-#include <chrono>
 #include <chrono>
 
 SavePointCloud::SavePointCloud(const std::string &name, const BT::NodeConfig &config)
@@ -37,6 +39,8 @@ BT::PortsList SavePointCloud::providedPorts()
     return {
         BT::InputPort<sensor_msgs::msg::PointCloud2::SharedPtr>("left_point_cloud", "左侧点云数据"),
         BT::InputPort<sensor_msgs::msg::PointCloud2::SharedPtr>("right_point_cloud", "右侧点云数据"),
+        BT::InputPort<sensor_msgs::msg::Image::SharedPtr>("left_color_image", "左侧彩色图像"),
+        BT::InputPort<sensor_msgs::msg::Image::SharedPtr>("right_color_image", "右侧彩色图像"),
         BT::InputPort<std::string>("save_directory", "保存目录路径", "/home/xuhongwei/AUBO_i10/point_cloud_data"),
     };
 }
@@ -96,6 +100,34 @@ bool SavePointCloud::savePointCloudToPCD(
     }
 
     return true;
+}
+
+bool SavePointCloud::saveColorImageToPNG(
+    const sensor_msgs::msg::Image::SharedPtr &image_msg,
+    const std::string &filename)
+{
+    if (!image_msg)
+    {
+        return false;
+    }
+
+    try
+    {
+        // 转换 ROS2 Image 为 OpenCV Mat
+        cv_bridge::CvImagePtr cv_ptr = cv_bridge::toCvCopy(image_msg, sensor_msgs::image_encodings::BGR8);
+        
+        // 保存为 PNG 文件
+        if (!cv::imwrite(filename, cv_ptr->image))
+        {
+            return false;
+        }
+        
+        return true;
+    }
+    catch (const cv_bridge::Exception &e)
+    {
+        return false;
+    }
 }
 
 bool SavePointCloud::visualizeAndConfirm(
@@ -195,6 +227,28 @@ BT::NodeStatus SavePointCloud::tick()
     }
     auto right_cloud = right_cloud_opt.value();
 
+    // 获取左侧彩色图像
+    auto left_image_opt = getInput<sensor_msgs::msg::Image::SharedPtr>("left_color_image");
+    if (!left_image_opt)
+    {
+        RCLCPP_ERROR(node->get_logger(), 
+                    "[%s] 未找到左侧彩色图像数据", 
+                    this->name().c_str());
+        return BT::NodeStatus::FAILURE;
+    }
+    auto left_image = left_image_opt.value();
+
+    // 获取右侧彩色图像
+    auto right_image_opt = getInput<sensor_msgs::msg::Image::SharedPtr>("right_color_image");
+    if (!right_image_opt)
+    {
+        RCLCPP_ERROR(node->get_logger(), 
+                    "[%s] 未找到右侧彩色图像数据", 
+                    this->name().c_str());
+        return BT::NodeStatus::FAILURE;
+    }
+    auto right_image = right_image_opt.value();
+
     // ========== 显示点云并等待用户确认 ==========
     RCLCPP_INFO(node->get_logger(), 
                "[%s] 显示点云预览...", 
@@ -231,13 +285,13 @@ BT::NodeStatus SavePointCloud::tick()
     }
 
     // 保存左侧点云
-    std::string left_filename = timestamp_folder + "/left.pcd";
+    std::string left_pcd_filename = timestamp_folder + "/left_point_cloud.pcd";
     RCLCPP_INFO(node->get_logger(), 
                "[%s] 保存左侧点云: %s", 
                this->name().c_str(),
-               left_filename.c_str());
+               left_pcd_filename.c_str());
     
-    if (!savePointCloudToPCD(left_cloud, left_filename))
+    if (!savePointCloudToPCD(left_cloud, left_pcd_filename))
     {
         RCLCPP_ERROR(node->get_logger(), 
                     "[%s] 保存左侧点云失败", 
@@ -246,16 +300,46 @@ BT::NodeStatus SavePointCloud::tick()
     }
 
     // 保存右侧点云
-    std::string right_filename = timestamp_folder + "/right.pcd";
+    std::string right_pcd_filename = timestamp_folder + "/right_point_cloud.pcd";
     RCLCPP_INFO(node->get_logger(), 
                "[%s] 保存右侧点云: %s", 
                this->name().c_str(),
-               right_filename.c_str());
+               right_pcd_filename.c_str());
     
-    if (!savePointCloudToPCD(right_cloud, right_filename))
+    if (!savePointCloudToPCD(right_cloud, right_pcd_filename))
     {
         RCLCPP_ERROR(node->get_logger(), 
                     "[%s] 保存右侧点云失败", 
+                    this->name().c_str());
+        return BT::NodeStatus::FAILURE;
+    }
+
+    // 保存左侧彩色图像
+    std::string left_image_filename = timestamp_folder + "/left_image.png";
+    RCLCPP_INFO(node->get_logger(), 
+               "[%s] 保存左侧彩色图像: %s", 
+               this->name().c_str(),
+               left_image_filename.c_str());
+    
+    if (!saveColorImageToPNG(left_image, left_image_filename))
+    {
+        RCLCPP_ERROR(node->get_logger(), 
+                    "[%s] 保存左侧彩色图像失败", 
+                    this->name().c_str());
+        return BT::NodeStatus::FAILURE;
+    }
+
+    // 保存右侧彩色图像
+    std::string right_image_filename = timestamp_folder + "/right_image.png";
+    RCLCPP_INFO(node->get_logger(), 
+               "[%s] 保存右侧彩色图像: %s", 
+               this->name().c_str(),
+               right_image_filename.c_str());
+    
+    if (!saveColorImageToPNG(right_image, right_image_filename))
+    {
+        RCLCPP_ERROR(node->get_logger(), 
+                    "[%s] 保存右侧彩色图像失败", 
                     this->name().c_str());
         return BT::NodeStatus::FAILURE;
     }
@@ -267,14 +351,14 @@ BT::NodeStatus SavePointCloud::tick()
     double right_size_mb = right_cloud->data.size() / (1024.0 * 1024.0);
 
     RCLCPP_INFO(node->get_logger(), 
-               "[%s] ✓ 点云保存成功！", 
+               "[%s] ✓ 点云和彩色图像保存成功！", 
                this->name().c_str());
     RCLCPP_INFO(node->get_logger(), 
-               "  左侧: %d 个点 (%.2f MB)", 
-               left_points, left_size_mb);
+               "  左侧点云: %d 个点 (%.2f MB) | 彩色图像: %dx%d", 
+               left_points, left_size_mb, left_image->width, left_image->height);
     RCLCPP_INFO(node->get_logger(), 
-               "  右侧: %d 个点 (%.2f MB)", 
-               right_points, right_size_mb);
+               "  右侧点云: %d 个点 (%.2f MB) | 彩色图像: %dx%d", 
+               right_points, right_size_mb, right_image->width, right_image->height);
     RCLCPP_INFO(node->get_logger(), 
                "  目录: %s", 
                timestamp_folder.c_str());

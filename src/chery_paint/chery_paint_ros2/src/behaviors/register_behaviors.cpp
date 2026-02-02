@@ -13,6 +13,7 @@ void registerBehaviors(BT::BehaviorTreeFactory &factory)
     factory.registerNodeType<ExecutePaintTrajectory>("ExecutePaintTrajectory");
     factory.registerNodeType<DelayAction>("WaitSeconds");
     factory.registerNodeType<CapturePointCloud>("CapturePointCloud");
+    factory.registerNodeType<CaptureColorImage>("CaptureColorImage");
     factory.registerNodeType<SavePointCloud>("SavePointCloud");
     // 注意：内置Delay是装饰器节点需要子节点，我们的WaitSeconds是Action节点
     
