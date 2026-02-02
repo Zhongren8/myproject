@@ -5,15 +5,17 @@
  * 功能：
  * 1. 接收命令服务 (~/send_command)
  * 2. 动态加载和执行行为树
- * 3. 支持多种任务：paint, paint_loop, reset, test, stop
+ * 3. 支持多种任务：paint, paint_loop, reset, test, stop, capture_point_cloud
  *
  * 服务接口:
  *   ~/send_command (chery_paint_msg/srv/SendCommand)
- *     - command: "paint"      = 执行单次喷漆任务
- *     - command: "paint_loop" = 循环执行喷漆任务
- *     - command: "reset"      = 复位到Home位姿
- *     - command: "test"       = 执行位姿测试任务
- *     - command: "stop"       = 停止当前任务
+ *     - command: "paint"                    = 执行单次喷漆任务
+ *     - command: "paint_loop"               = 循环执行喷漆任务
+ *     - command: "reset"                    = 复位到Home位姿
+ *     - command: "test"                     = 执行位姿测试任务
+ *     - command: "capture_point_cloud"      = 执行单次点云采集
+ *     - command: "capture_point_cloud -l"   = 循环执行点云采集
+ *     - command: "stop"                     = 停止当前任务
  */
 
 #include <rclcpp/rclcpp.hpp>
@@ -33,6 +35,71 @@
 #include <mutex>
 #include <fstream>
 #include <sstream>
+#include <iostream>
+#include <algorithm>
+
+// ============================================================================
+// 等待用户确认的行为节点（在 paint_bt_node.cpp 内部定义）
+// ============================================================================
+
+/**
+ * @brief 等待用户在终端按 Enter 键确认的行为节点
+ * 
+ * 用于循环任务中，每次循环等待用户确认后再继续执行。
+ * 在终端显示提示信息，等待用户按 Enter 键。
+ */
+class WaitForUserConfirmation : public BT::SyncActionNode
+{
+public:
+    WaitForUserConfirmation(const std::string &name, const BT::NodeConfig &config)
+        : BT::SyncActionNode(name, config)
+    {
+    }
+
+    static BT::PortsList providedPorts()
+    {
+        return {
+            BT::InputPort<std::string>("message", "Press Enter to continue...", "提示信息"),
+        };
+    }
+
+    BT::NodeStatus tick() override
+    {
+        // 获取提示信息
+        std::string message;
+        if (!getInput("message", message))
+        {
+            message = "Press Enter to continue...";
+        }
+
+        // 从黑板获取 ROS 节点（用于日志）
+        auto node_input = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
+        if (node_input)
+        {
+            RCLCPP_INFO(node_input->get_logger(), "============================================================");
+            RCLCPP_INFO(node_input->get_logger(), "⏸  等待用户确认");
+            RCLCPP_INFO(node_input->get_logger(), "============================================================");
+        }
+
+        // 在终端显示提示信息
+        std::cout << "\n" << std::string(60, '=') << std::endl;
+        std::cout << "⏸  " << message << std::endl;
+        std::cout << std::string(60, '=') << std::endl;
+        std::cout << ">>> ";
+        std::cout.flush();
+
+        // 等待用户输入（按 Enter 键）
+        std::string input;
+        std::getline(std::cin, input);
+
+        if (node_input)
+        {
+            RCLCPP_INFO(node_input->get_logger(), "✓ 用户已确认，继续执行");
+        }
+
+        return BT::NodeStatus::SUCCESS;
+    }
+};
 
 class PaintBTNode : public rclcpp::Node
 {
@@ -49,6 +116,8 @@ public:
 
         // 初始化行为树工厂（必须在loadConfig之前）
         registerBehaviors(factory_);
+        
+
 
         // 加载配置
         loadConfig();
@@ -139,8 +208,13 @@ public:
 
                 if (loop_mode_)
                 {
-                    // 循环模式：重新创建树
                     RCLCPP_INFO(get_logger(), "🔄 循环模式 - 重新执行任务...");
+                    
+                    // 先释放旧的publisher和树
+                    publisher_groot2_.reset();
+                    tree_.reset();
+                    
+                    // 重新创建树
                     tree_ = std::make_unique<BT::Tree>(factory_.createTree(current_tree_name_, blackboard_));
 
                     // 重新附加Groot2 publisher
@@ -187,6 +261,9 @@ private:
         // 单位：度（系统会自动转换为弧度）
         declare_parameter("joint_positions.pre_paint", std::vector<double>{0.0, 42.0, 120.0, 12.0, 92.0, 0.0});
         declare_parameter("joint_positions.home", std::vector<double>{0.0, 30.0, 130.0, 15.0, 90.0, 0.0});
+        declare_parameter("joint_positions.obstacle_scan", std::vector<double>{-45.0, 32.0, 66.0, -28.0, 66.0, 38.0});
+        declare_parameter("joint_positions.point_cloud_capture_left", std::vector<double>{-33.63, 14.22, 89.52, -14.46, 92.27, 11.97});
+        declare_parameter("joint_positions.point_cloud_capture_right", std::vector<double>{-74.24, 1.16, 68.63, -19.14, 87.20, -28.16});
 
         // ========== 轨迹文件路径 ==========
         declare_parameter("trajectory_file_path",
@@ -229,7 +306,8 @@ private:
             {"PaintTask", "paint_task.xml"},
             {"PaintWithRecording", "paint_with_recording.xml"},
             {"ResetTask", "reset_task.xml"},
-            {"TestTask", "test_task.xml"}};
+            {"TestTask", "test_task.xml"},
+            {"PointCloudCaptureTask", "point_cloud_capture.xml"}};
 
         for (const auto &[tree_id, filename] : behavior_trees)
         {
@@ -352,11 +430,24 @@ private:
             tree_name = "TestTask";
             loop_mode_ = false;
         }
+        else if (cmd == "capture_point_cloud" || cmd.find("capture_point_cloud") == 0)
+        {
+            tree_name = "PointCloudCaptureTask";
+            loop_mode_ = false;
+            
+            // 解析参数: -l (loop)
+            if (cmd.find("-l") != std::string::npos)
+            {
+                loop_mode_ = true;
+                RCLCPP_INFO(get_logger(), "点云采集任务 - 循环模式");
+            }
+        }
         else
         {
             response->success = false;
             response->message = "不支持的命令: " + cmd + 
-                "\n支持的命令: paint, paint_with_recording, paint_loop, reset, test, stop";
+                "\n支持的命令: paint, paint_with_recording, paint_loop, reset, test, " +
+                "capture_point_cloud, capture_point_cloud -l, stop";
             RCLCPP_ERROR(get_logger(), "不支持的命令: '%s'", cmd.c_str());
             return;
         }

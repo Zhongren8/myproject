@@ -455,6 +455,88 @@ TestTask (Sequence)
 └── 7. MoveToNamedPose    - 返回Home
 ```
 
+### 4. 点云采集任务 (capture_point_cloud)
+
+**文件**: `tasks/point_cloud_capture.xml`
+
+**功能**: 自动采集左右两侧点云数据，转换到机械臂坐标系，可视化预览后保存到本地文件
+
+**执行流程**:
+```
+PointCloudCaptureTask (Sequence)
+├── 1. MoveToNamedPose           - 移动到左侧拍照位姿 (point_cloud_capture_left)
+├── 2. CapturePointCloud         - 触发相机拍照并获取点云
+│   └── 自动TF转换: mechmind_camera → base_link（等待3秒）
+├── 3. MoveToNamedPose           - 移动到右侧拍照位姿 (point_cloud_capture_right)
+├── 4. CapturePointCloud         - 触发相机拍照并获取点云
+│   └── 自动TF转换: mechmind_camera → base_link（等待3秒）
+└── 5. SavePointCloud            - 可视化预览并保存点云
+    ├── 弹出PCL Visualizer窗口（左右并排显示，俯视视角，全屏）
+    ├── 用户关闭窗口后等待输入确认
+    ├── Enter/y → 保存到时间戳文件夹 (YYYYMMDD_HHMMSS/)
+    └── 其他输入 → 取消保存，返回失败
+```
+
+**使用示例**:
+
+**单次采集**（用户确认后保存）：
+```bash
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud'}"
+```
+
+**循环采集**（多次采集）：
+```bash
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud -l'}"
+```
+
+**循环采集 + 用户确认**（每轮循环后等待用户确认）：
+```bash
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud -l -v'}"
+
+# 每轮完成后提示：
+# "按 Enter 或输入 'y' 继续下一轮 / 输入 'q' 退出循环:"
+# - Enter/y → 继续下一轮
+# - q/quit/exit → 退出循环
+# - 其他输入 → 提示错误并重新等待
+```
+
+**点云保存位置**:
+```
+/home/xuhongwei/AUBO_i10/point_cloud_data/
+├── 20260202_143052/          # 时间戳文件夹 (YYYYMMDD_HHMMSS)
+│   ├── left.pcd              # 左侧点云（base_link坐标系）
+│   └── right.pcd             # 右侧点云（base_link坐标系）
+├── 20260202_143215/
+│   ├── left.pcd
+│   └── right.pcd
+└── ...
+```
+
+**文件格式**: PCL PCD 二进制格式（包含 XYZ + RGB 信息）
+
+**可视化窗口操作**:
+- **鼠标左键拖动**: 旋转视角
+- **鼠标滚轮**: 缩放
+- **鼠标中键拖动**: 平移
+- **关闭窗口**: 进入保存确认环节
+
+**核心特性**:
+- ✅ **自动TF转换**: 点云自动从相机坐标系转换到机械臂 base_link 坐标系
+- ✅ **严格TF验证**: 必须成功转换才能继续，转换失败则任务失败
+- ✅ **可视化预览**: PCL Visualizer 左右并排显示，俯视视角，全屏模式
+- ✅ **用户确认**: 查看点云质量后决定是否保存
+- ✅ **循环支持**: 支持单次/循环/循环+确认三种模式
+- ✅ **时间戳命名**: 自动创建带时间戳的文件夹，数据追溯方便
+
+**前置条件**:
+1. ✅ Mech-Eye 相机已启动并发布点云话题
+2. ✅ TF树完整（包含 mechmind_camera → base_link 变换）
+3. ✅ 命名位姿已配置（point_cloud_capture_left, point_cloud_capture_right）
+4. ✅ 保存目录可写
+
 ---
 
 ## 🧩 基础行为节点说明
@@ -541,6 +623,128 @@ TestTask (Sequence)
 <!-- 执行轨迹... -->
 <!-- 停止、保存、清空（一步完成） -->
 <ToggleTrajectoryRecording command="stop_save_and_reset" timeout="5.0"/>
+```
+
+**间断记录**（多段拼接）：
+```xml
+<!-- 第一段：清空并开始 -->
+<ToggleTrajectoryRecording command="start_with_reset" timeout="5.0"/>
+<!-- 执行第一段轨迹... -->
+<!-- 暂停记录（保留数据） -->
+<ToggleTrajectoryRecording command="stop" timeout="5.0"/>
+<!-- ...其他操作... -->
+<!-- 继续记录（拼接到已有数据） -->
+<ToggleTrajectoryRecording command="start" timeout="5.0"/>
+<!-- 执行第二段轨迹... -->
+<!-- 停止、保存、清空 -->
+<ToggleTrajectoryRecording command="stop_save_and_reset" timeout="5.0"/>
+```
+
+### 5. CapturePointCloud
+
+**功能**: 触发 Mech-Eye 相机拍照并获取点云数据，自动转换到机械臂坐标系
+
+**参数**:
+- `point_cloud` (output): 输出的点云数据（存入黑板）
+
+**实现**: `src/behaviors/capture_point_cloud.cpp`
+
+**工作流程**:
+1. 调用 `/capture_textured_point_cloud` 服务触发相机拍照
+2. 订阅 `/mechmind/point_cloud` 话题等待新点云数据
+3. **自动 TF 转换**: 使用 tf2 将点云从 `mechmind_camera` 坐标系转换到 `base_link`
+4. 等待 TF 变换最多 **3 秒**
+5. 转换成功 → 点云数据存入黑板
+6. 转换失败 → 返回 FAILURE，不输出点云
+
+**关键特性**:
+- ✅ **严格 TF 验证**: 必须成功转换到 base_link，否则失败
+- ✅ **3秒等待**: 给予充足时间等待 TF 树更新
+- ✅ **坐标系转换**: 点云自动转换到机械臂坐标系，便于后续处理
+- ✅ **时间戳同步**: 确保获取的点云是拍照请求后的最新数据
+
+**日志输出示例**:
+```
+[CapturePointCloud] 接收到新点云数据: 307200 个点 (23.44 KB), 原始坐标系: mechmind_camera
+[CapturePointCloud] ✓ 点云已转换到 base_link 坐标系
+[CapturePointCloud] ✓ 点云获取成功
+```
+
+**错误处理**:
+```
+[CapturePointCloud] 无法找到 mechmind_camera 到 base_link 的坐标变换（等待3秒超时），点云采集失败
+→ 返回 FAILURE
+```
+
+### 6. SavePointCloud
+
+**功能**: 可视化预览左右点云，用户确认后保存到本地 PCD 文件
+
+**参数**:
+- `left_point_cloud` (input): 左侧点云数据（从黑板获取）
+- `right_point_cloud` (input): 右侧点云数据（从黑板获取）
+- `save_directory` (string): 保存根目录，默认 `/home/xuhongwei/AUBO_i10/point_cloud_data`
+
+**实现**: `src/behaviors/save_point_cloud.cpp`
+
+**工作流程**:
+1. 从黑板读取左右两个点云数据
+2. **弹出 PCL Visualizer 可视化窗口**:
+   - 左右并排显示（双视口布局）
+   - 俯视视角（从上往下看）
+   - 全屏显示
+   - 支持鼠标交互（旋转/缩放/平移）
+3. 用户关闭窗口后，终端等待输入：
+   - 输入 `Enter` 或 `y` → 保存点云
+   - 输入其他内容 → 取消保存，返回 FAILURE
+4. 保存到时间戳文件夹：`YYYYMMDD_HHMMSS/`
+5. 文件名：`left.pcd`, `right.pcd`
+
+**可视化窗口特性**:
+- **布局**: 左右分屏显示左右点云
+- **视角**: 默认俯视（从上往下看）
+- **模式**: 全屏显示，占满整个窗口
+- **颜色**: 保留原始 RGB 颜色信息
+- **坐标系**: 显示坐标轴辅助判断方向
+
+**保存格式**:
+- **格式**: PCL PCD 二进制格式（压缩）
+- **内容**: XYZ 坐标 + RGB 颜色
+- **坐标系**: base_link（机械臂坐标系）
+- **命名**: `left.pcd`, `right.pcd`
+
+**文件结构**:
+```
+/home/xuhongwei/AUBO_i10/point_cloud_data/
+├── 20260202_143052/
+│   ├── left.pcd      # 307200 个点，23.44 MB
+│   └── right.pcd     # 307200 个点，23.44 MB
+└── 20260202_145821/
+    ├── left.pcd
+    └── right.pcd
+```
+
+**用户交互示例**:
+```
+==============================================
+显示点云预览（左侧和右侧）
+左侧点云: 307200 个点
+右侧点云: 307200 个点
+==============================================
+
+关闭可视化窗口后，将等待您的输入...
+
+[用户关闭窗口]
+
+==============================================
+是否保存这两个点云？
+  - 按 Enter 或输入 'y' 保存
+  - 输入其他内容取消保存
+==============================================
+请输入: [用户输入]
+
+→ Enter/y → ✓ 用户确认保存
+→ 其他    → ✗ 用户取消保存（输入: 'n'）
 ```
 
 **间断记录**（多段拼接）：

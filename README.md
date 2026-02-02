@@ -203,6 +203,12 @@ ros2 service call /trajectory_control chery_paint_msg/srv/SendCommand "{command:
 # 查看相机话题
 ros2 topic list | grep mechmind
 
+# 点云数据采集（带可视化预览和用户确认）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'capture_point_cloud'}"
+
+# 循环采集点云（每轮等待用户确认）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand "{command: 'capture_point_cloud -l -v'}"
+
 # 可选：启用 Groot2 实时监控（需 Groot2 PRO）
 # 1. 修改 chery_paint_bring_up/config/task_config.yaml
 #    设置: groot_monitoring: true
@@ -220,8 +226,79 @@ ros2 topic list | grep mechmind
 - 📷 Mech-Eye 3D 相机集成（点云/深度/彩色图像）
 - 🔗 手眼标定TF自动发布（Eye-in-Hand）
 - 📝 **末端轨迹记录**（自动记录并保存到CSV）
+- 🎯 **点云数据采集**（自动TF转换 + 可视化预览 + 用户确认）
 
 详细文档：[src/chery_paint/README.md](src/chery_paint/README.md)
+
+---
+
+## 📷 点云数据采集
+
+### 功能概述
+系统集成 Mech-Eye 3D 相机，支持自动化点云数据采集，包括坐标转换、可视化预览和文件保存。
+
+### 采集流程
+1. **移动到拍照位置**: 机械臂自动移动到预定义的左右拍照位姿
+2. **触发相机拍照**: 调用相机服务获取点云数据
+3. **坐标系转换**: 自动将点云从相机坐标系 (`mechmind_camera`) 转换到机械臂坐标系 (`base_link`)
+4. **可视化预览**: PCL Visualizer 全屏显示左右点云（俯视视角，并排布局）
+5. **用户确认**: 查看点云质量后决定是否保存
+6. **保存文件**: 保存为 PCD 格式到时间戳命名的文件夹
+
+### 使用示例
+
+```bash
+# 单次采集（带可视化预览和用户确认）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud'}"
+
+# 循环采集（无需每次确认）
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud -l'}"
+
+# 循环采集 + 用户确认模式
+ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
+  "{command: 'capture_point_cloud -l -v'}"
+# 提示: 按 Enter/y 继续 | 按 q 退出
+```
+
+### 数据保存格式
+
+**保存路径**: `/home/xuhongwei/AUBO_i10/point_cloud_data/`
+
+**文件结构**:
+```
+point_cloud_data/
+├── 20260202_143052/          # 时间戳文件夹 (YYYYMMDD_HHMMSS)
+│   ├── left.pcd              # 左侧点云（base_link坐标系）
+│   └── right.pcd             # 右侧点云（base_link坐标系）
+├── 20260202_145821/
+│   ├── left.pcd
+│   └── right.pcd
+└── ...
+```
+
+**文件格式**:
+- **格式**: PCL PCD 二进制格式（压缩）
+- **坐标系**: base_link（机械臂基座标系）
+- **数据**: XYZ 坐标 + RGB 颜色
+- **典型大小**: 约 20-30 MB/文件
+
+### 核心特性
+
+- ✅ **自动 TF 转换**: 点云自动从相机坐标系转换到机械臂坐标系
+- ✅ **严格验证**: TF 转换失败则任务失败，确保数据质量
+- ✅ **可视化预览**: 全屏 PCL Visualizer，俯视视角，左右并排显示
+- ✅ **用户确认**: 预览后决定是否保存，避免保存无效数据
+- ✅ **循环支持**: 支持单次/循环/循环+确认三种模式
+- ✅ **时间戳管理**: 自动创建带时间戳的文件夹，便于数据追溯
+
+### 前置条件
+
+1. ✅ Mech-Eye 相机已启动并发布点云话题 (`/mechmind/point_cloud`)
+2. ✅ TF 树完整（包含 `mechmind_camera` → `base_link` 变换）
+3. ✅ 命名位姿已配置（`point_cloud_capture_left`, `point_cloud_capture_right`）
+4. ✅ 保存目录可写权限
 
 ---
 

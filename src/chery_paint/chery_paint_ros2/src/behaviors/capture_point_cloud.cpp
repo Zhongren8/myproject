@@ -6,14 +6,18 @@
  * 1. 订阅 /mechmind/point_cloud 话题
  * 2. 调用 /capture_textured_point_cloud 服务触发相机拍照
  * 3. 等待新的点云数据到达
- * 4. 将点云数据输出到黑板
+ * 4. 使用 tf 将点云从 mechmind_camera 坐标系转换到 base_link
+ * 5. 将转换后的点云数据输出到黑板
  */
 
 #include "chery_paint_ros2/behaviors.hpp"
+#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.h>
+#include <tf2_sensor_msgs/tf2_sensor_msgs.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 
 CapturePointCloud::CapturePointCloud(const std::string &name, const BT::NodeConfig &config)
     : BT::StatefulActionNode(name, config), 
-      capture_requested_(false),
       point_cloud_received_(false)
 {
 }
@@ -27,23 +31,56 @@ BT::PortsList CapturePointCloud::providedPorts()
 
 void CapturePointCloud::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-    // 只接收拍照请求之后的点云数据
-    if (capture_requested_)
+    // 订阅者是临时创建的，收到的第一个消息必然是最新的，直接接受
+    if (!point_cloud_received_)
     {
-        auto msg_time = rclcpp::Time(msg->header.stamp);
-        auto request_ros_time = rclcpp::Time(request_time_.time_since_epoch().count());
+        // 使用固定的坐标系名称
+        std::string source_frame = "mechmind_camera";
         
-        // 确保点云时间戳晚于请求时间
-        if (msg_time.seconds() >= request_ros_time.seconds())
+        RCLCPP_INFO(node_->get_logger(), 
+                   "[%s] 接收到新点云数据: %d 个点 (%.2f KB), 转换坐标系: %s -> base_link", 
+                   this->name().c_str(),
+                   msg->width * msg->height,
+                   msg->data.size() / 1024.0,
+                   source_frame.c_str());
+        
+        // 尝试将点云转换到 base_link 坐标系
+        sensor_msgs::msg::PointCloud2 transformed_cloud;
+        try
         {
-            latest_point_cloud_ = msg;
-            point_cloud_received_ = true;
-            
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[%s] 接收到新点云数据: %d 个点 (%.2f KB)", 
+            // 等待坐标变换可用（最多3秒）
+            if (tf_buffer_->canTransform("base_link", source_frame, 
+                                        msg->header.stamp, rclcpp::Duration::from_seconds(3.0)))
+            {
+                // 执行坐标变换
+                tf2::doTransform(*msg, transformed_cloud, 
+                               tf_buffer_->lookupTransform("base_link", source_frame, 
+                                                          msg->header.stamp));
+                
+                RCLCPP_INFO(node_->get_logger(), 
+                           "[%s] ✓ 点云已转换到 base_link 坐标系", 
+                           this->name().c_str());
+                
+                // 保存转换后的点云
+                latest_point_cloud_ = std::make_shared<sensor_msgs::msg::PointCloud2>(transformed_cloud);
+                point_cloud_received_ = true;
+            }
+            else
+            {
+                RCLCPP_ERROR(node_->get_logger(), 
+                           "[%s] 无法找到 %s 到 base_link 的坐标变换（等待3秒超时），点云采集失败", 
+                           this->name().c_str(),
+                           source_frame.c_str());
+                // 不设置 point_cloud_received_，将导致行为超时失败
+            }
+        }
+        catch (const tf2::TransformException &ex)
+        {
+            RCLCPP_ERROR(node_->get_logger(), 
+                       "[%s] TF变换失败: %s，点云采集失败", 
                        this->name().c_str(),
-                       msg->width * msg->height,
-                       msg->data.size() / 1024.0);
+                       ex.what());
+            // 不设置 point_cloud_received_，将导致行为超时失败
         }
     }
 }
@@ -58,16 +95,20 @@ BT::NodeStatus CapturePointCloud::onStart()
     }
     node_ = node_input;
 
+    // 创建 TF buffer 和 listener
+    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+
     // 重置状态
-    capture_requested_ = false;
     point_cloud_received_ = false;
+    service_called_ = false;
     latest_point_cloud_.reset();
 
     RCLCPP_INFO(node_->get_logger(), "[%s] 开始获取点云...", this->name().c_str());
 
     // 创建点云订阅者
     point_cloud_sub_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
-        "/mechmind/point_cloud", 
+        "/mechmind/textured_point_cloud", 
         10,
         std::bind(&CapturePointCloud::pointCloudCallback, this, std::placeholders::_1));
 
@@ -89,46 +130,51 @@ BT::NodeStatus CapturePointCloud::onStart()
     
     RCLCPP_INFO(node_->get_logger(), "[%s] 请求相机拍照...", this->name().c_str());
     
-    auto result_future = capture_client_->async_send_request(request);
-    
-    // 记录请求时间
-    request_time_ = std::chrono::steady_clock::now();
-    capture_requested_ = true;
-
-    // 等待服务响应（最多10秒）
-    auto spin_status = rclcpp::spin_until_future_complete(
-        node_, 
-        result_future, 
-        std::chrono::seconds(10));
-
-    if (spin_status != rclcpp::FutureReturnCode::SUCCESS)
-    {
-        RCLCPP_ERROR(node_->get_logger(), 
-                    "[%s] 相机拍照请求超时", 
-                    this->name().c_str());
-        return BT::NodeStatus::FAILURE;
-    }
-
-    auto response = result_future.get();
-    if (response->error_code != 0)
-    {
-        RCLCPP_ERROR(node_->get_logger(), 
-                    "[%s] 相机拍照失败 [code=%d]: %s", 
-                    this->name().c_str(),
-                    response->error_code, 
-                    response->error_description.c_str());
-        return BT::NodeStatus::FAILURE;
-    }
-
-    RCLCPP_INFO(node_->get_logger(), 
-               "[%s] 相机拍照成功，等待点云数据...", 
-               this->name().c_str());
+    future_result_ = capture_client_->async_send_request(request).future.share();
+    service_request_time_ = std::chrono::steady_clock::now();
+    service_called_ = true;
 
     return BT::NodeStatus::RUNNING;
 }
 
 BT::NodeStatus CapturePointCloud::onRunning()
 {
+    // 首先检查服务调用是否完成
+    if (service_called_ && !point_cloud_received_)
+    {
+        // 检查服务调用超时（10秒）
+        auto elapsed = std::chrono::steady_clock::now() - service_request_time_;
+        if (elapsed > std::chrono::seconds(10))
+        {
+            RCLCPP_ERROR(node_->get_logger(), 
+                        "[%s] 相机拍照请求超时（10秒）", 
+                        this->name().c_str());
+            return BT::NodeStatus::FAILURE;
+        }
+
+        // 检查 future 是否完成
+        if (future_result_.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready)
+        {
+            auto response = future_result_.get();
+            if (response->error_code != 0)
+            {
+                RCLCPP_ERROR(node_->get_logger(), 
+                            "[%s] 相机拍照失败 [code=%d]: %s", 
+                            this->name().c_str(),
+                            response->error_code, 
+                            response->error_description.c_str());
+                return BT::NodeStatus::FAILURE;
+            }
+
+            RCLCPP_INFO(node_->get_logger(), 
+                       "[%s] 相机拍照成功，等待点云数据...", 
+                       this->name().c_str());
+        }
+        
+        // 继续等待服务响应
+        return BT::NodeStatus::RUNNING;
+    }
+
     // 检查是否已接收到点云
     if (point_cloud_received_ && latest_point_cloud_)
     {
@@ -142,12 +188,12 @@ BT::NodeStatus CapturePointCloud::onRunning()
         return BT::NodeStatus::SUCCESS;
     }
 
-    // 检查超时（5秒）
-    auto elapsed = std::chrono::steady_clock::now() - request_time_;
-    if (elapsed > std::chrono::seconds(5))
+    // 检查超时（10秒，给足时间等待服务响应和点云数据）
+    auto elapsed = std::chrono::steady_clock::now() - service_request_time_;
+    if (elapsed > std::chrono::seconds(10))
     {
         RCLCPP_ERROR(node_->get_logger(), 
-                    "[%s] 等待点云数据超时（5秒）", 
+                    "[%s] 等待点云数据超时（10秒）", 
                     this->name().c_str());
         return BT::NodeStatus::FAILURE;
     }

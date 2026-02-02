@@ -1,0 +1,46 @@
+<?xml version="1.0"?>
+<root BTCPP_format="4">
+    <!-- 
+    点云数据采集任务
+    
+    流程：
+    1. 移动到左拍照位姿
+    2. 获取左侧点云数据
+    3. 移动到右拍照位姿
+    4. 获取右侧点云数据
+    5. 将两个点云数据保存至本地（以日期时间命名文件夹）
+    -->
+    
+    <BehaviorTree ID="PointCloudCaptureTask">
+        <Sequence name="point_cloud_capture_sequence">
+            
+            <!-- 步骤1: 移动到左侧拍照位姿 -->
+            <MoveToNamedPose 
+                pose_name="point_cloud_capture_left"
+                name="move_to_left_capture_pose"/>
+            
+            <!-- 步骤2: 获取左侧点云数据 -->
+            <CapturePointCloud 
+                point_cloud="{left_point_cloud}"
+                name="capture_left_point_cloud"/>
+            
+            <!-- 步骤3: 移动到右侧拍照位姿 -->
+            <MoveToNamedPose 
+                pose_name="point_cloud_capture_right"
+                name="move_to_right_capture_pose"/>
+            
+            <!-- 步骤4: 获取右侧点云数据 -->
+            <CapturePointCloud 
+                point_cloud="{right_point_cloud}"
+                name="capture_right_point_cloud"/>
+            
+            <!-- 步骤5: 保存点云到本地文件 -->
+            <SavePointCloud
+                left_point_cloud="{left_point_cloud}"
+                right_point_cloud="{right_point_cloud}"
+                save_directory="/home/xuhongwei/AUBO_i10/point_cloud_data"
+                name="save_point_clouds"/>
+            
+        </Sequence>
+    </BehaviorTree>
+</root>

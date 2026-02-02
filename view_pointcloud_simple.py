@@ -70,8 +70,9 @@ def main(args=None):
     
     # 创建matplotlib窗口
     plt.ion()
-    fig = plt.figure(figsize=(12, 9))
-    ax = fig.add_subplot(111, projection='3d')
+    fig = plt.figure(figsize=(14, 10))
+    # 使用tight_layout和调整subplot位置，让点云区域占满窗口
+    ax = fig.add_subplot(111, projection='3d', position=[0.02, 0.02, 0.96, 0.96])
     
     print("\n" + "="*60)
     print("Matplotlib 点云查看器")
@@ -94,10 +95,10 @@ def main(args=None):
                           s=1,
                           marker='.')
                 
-                ax.set_xlabel('X (m)')
-                ax.set_ylabel('Y (m)')
-                ax.set_zlabel('Z (m)')
-                ax.set_title(f'Point Cloud ({len(node.points)} points)')
+                ax.set_xlabel('X (m)', fontsize=10)
+                ax.set_ylabel('Y (m)', fontsize=10)
+                ax.set_zlabel('Z (m)', fontsize=10)
+                ax.set_title(f'Point Cloud ({len(node.points)} points)', fontsize=12, pad=10)
                 
                 # 设置相同的坐标轴范围
                 max_range = 0.3
@@ -105,6 +106,11 @@ def main(args=None):
                 ax.set_ylim([-max_range, max_range])
                 ax.set_zlim([0.5, 1.0])
                 
+                # 设置俯视视角（从上往下看）
+                ax.view_init(elev=90, azim=-90)
+                
+                # 紧凑布局
+                plt.tight_layout()
                 plt.pause(0.1)
             
     except KeyboardInterrupt:

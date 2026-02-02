@@ -17,6 +17,8 @@
 #include <geometry_msgs/msg/pose.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <mecheye_ros_interface/srv/capture_textured_point_cloud.hpp>
+#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.h>
 
 #include "chery_paint_ros2/moveit_interface.hpp"
 #include "chery_paint_msg/srv/get_paint_trajectory.hpp"
@@ -239,12 +241,56 @@ private:
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr point_cloud_sub_;
     rclcpp::Client<mecheye_ros_interface::srv::CaptureTexturedPointCloud>::SharedPtr capture_client_;
     
+    // TF2 坐标变换
+    std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+    std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
+    
     sensor_msgs::msg::PointCloud2::SharedPtr latest_point_cloud_;
-    std::chrono::steady_clock::time_point request_time_;
-    bool capture_requested_;
+    std::chrono::steady_clock::time_point service_request_time_;
     bool point_cloud_received_;
+    bool service_called_;
+    std::shared_future<mecheye_ros_interface::srv::CaptureTexturedPointCloud::Response::SharedPtr> future_result_;
     
     void pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+};
+
+// ============================================================================
+// 行为6: 保存点云到本地文件
+// ============================================================================
+
+/**
+ * @brief 保存点云到本地文件的行为
+ *
+ * 从黑板读取两个点云数据（左、右），创建以日期时间命名的文件夹，
+ * 保存为 PCD 文件格式（left.pcd, right.pcd）。
+ *
+ * 输入端口:
+ *   - left_point_cloud: sensor_msgs::msg::PointCloud2::SharedPtr (左侧点云)
+ *   - right_point_cloud: sensor_msgs::msg::PointCloud2::SharedPtr (右侧点云)
+ *   - save_directory: std::string (保存根目录，默认: /home/xuhongwei/AUBO_i10/point_cloud_data)
+ *
+ * 黑板变量:
+ *   - node: rclcpp::Node::SharedPtr
+ */
+class SavePointCloud : public BT::SyncActionNode
+{
+public:
+    SavePointCloud(const std::string &name, const BT::NodeConfig &config);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus tick() override;
+
+private:
+    std::string generateTimestampFolder(const std::string &base_dir);
+    bool createDirectory(const std::string &path);
+    bool savePointCloudToPCD(
+        const sensor_msgs::msg::PointCloud2::SharedPtr &cloud_msg,
+        const std::string &filename);
+    bool visualizeAndConfirm(
+        const sensor_msgs::msg::PointCloud2::SharedPtr &left_cloud_msg,
+        const sensor_msgs::msg::PointCloud2::SharedPtr &right_cloud_msg,
+        const rclcpp::Node::SharedPtr &node);
 };
 
 // ============================================================================

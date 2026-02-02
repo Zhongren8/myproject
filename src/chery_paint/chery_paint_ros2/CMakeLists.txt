@@ -24,6 +24,7 @@ find_package(moveit_visual_tools REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_sensor_msgs REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(chery_paint_msg REQUIRED)
 find_package(ament_index_cpp REQUIRED)
@@ -31,9 +32,13 @@ find_package(mecheye_ros_interface REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(OpenCV REQUIRED)
+find_package(PCL REQUIRED COMPONENTS common io visualization filters)
+find_package(pcl_conversions REQUIRED)
 
 # 头文件目录
-include_directories(include)
+include_directories(include ${PCL_INCLUDE_DIRS})
+link_directories(${PCL_LIBRARY_DIRS})
+add_definitions(${PCL_DEFINITIONS})
 
 # ============================================================================
 # 行为树库
@@ -45,9 +50,11 @@ add_library(paint_behaviors SHARED
   src/behaviors/toggle_trajectory_recording.cpp
   src/behaviors/delay_action.cpp
   src/behaviors/capture_point_cloud.cpp
+  src/behaviors/save_point_cloud.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
 )
+target_link_libraries(paint_behaviors ${PCL_LIBRARIES})
 ament_target_dependencies(paint_behaviors
   rclcpp
   rclcpp_action
@@ -60,9 +67,11 @@ ament_target_dependencies(paint_behaviors
   tf2
   tf2_ros
   tf2_geometry_msgs
+  tf2_sensor_msgs
   behaviortree_cpp
   chery_paint_msg
   mecheye_ros_interface
+  pcl_conversions
 )
 
 # ============================================================================
