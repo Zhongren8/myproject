@@ -1,6 +1,6 @@
 /**
- * @file delay_action.cpp
- * @brief 延时动作实现（命名为DelayAction避免与内置Delay冲突）
+ * @file wait_seconds.cpp
+ * @brief 延时动作实现（在XML中使用WaitSeconds）
  */
 
 #include "chery_paint_ros2/behaviors.hpp"

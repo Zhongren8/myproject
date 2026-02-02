@@ -251,6 +251,7 @@ private:
     std::chrono::steady_clock::time_point service_request_time_;
     bool point_cloud_received_;
     bool service_called_;
+    bool tf_acquisition_failed_;  // TF获取失败标志
     std::shared_future<mecheye_ros_interface::srv::CaptureTexturedPointCloud::Response::SharedPtr> future_result_;
     
     void pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);

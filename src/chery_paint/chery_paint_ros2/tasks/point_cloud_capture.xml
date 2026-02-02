@@ -22,7 +22,7 @@
                 name="move_to_left_capture_pose"/>
             
             <!-- 等待机械臂稳定 -->
-            <DelayAction delay_seconds="1.0" name="wait_left_stable"/>
+            <WaitSeconds delay_seconds="1.0" name="wait_left_stable"/>
             
             <!-- 步骤2a: 获取左侧点云数据 -->
             <CapturePointCloud 
@@ -42,7 +42,7 @@
                 name="move_to_right_capture_pose"/>
             
             <!-- 等待机械臂稳定 -->
-            <DelayAction delay_seconds="1.0" name="wait_right_stable"/>
+            <WaitSeconds delay_seconds="1.0" name="wait_right_stable"/>
             
             <!-- 步骤4a: 获取右侧点云数据 -->
             <CapturePointCloud 

@@ -48,7 +48,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/execute_paint_trajectory.cpp
   src/behaviors/get_paint_trajectory.cpp
   src/behaviors/toggle_trajectory_recording.cpp
-  src/behaviors/delay_action.cpp
+  src/behaviors/wait_seconds.cpp
   src/behaviors/capture_point_cloud.cpp
   src/behaviors/capture_color_image.cpp
   src/behaviors/save_point_cloud.cpp
