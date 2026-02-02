@@ -52,13 +52,29 @@ void CapturePointCloud::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
             if (tf_buffer_->canTransform("base_link", source_frame, 
                                         msg->header.stamp, rclcpp::Duration::from_seconds(3.0)))
             {
-                // 执行坐标变换
-                tf2::doTransform(*msg, transformed_cloud, 
+                // 先修正点云自身坐标系的180度偏差（绕Z轴旋转180度）
+                // 这个修正针对的是相机输出的点云坐标系与彩色图像坐标系不一致的问题
+                geometry_msgs::msg::TransformStamped correction_transform;
+                correction_transform.header = msg->header;
+                correction_transform.transform.translation.x = 0.0;
+                correction_transform.transform.translation.y = 0.0;
+                correction_transform.transform.translation.z = 0.0;
+                // 绕Z轴旋转180度：四元数 (0, 0, 1, 0)
+                correction_transform.transform.rotation.x = 0.0;
+                correction_transform.transform.rotation.y = 0.0;
+                correction_transform.transform.rotation.z = 1.0;
+                correction_transform.transform.rotation.w = 0.0;
+                
+                sensor_msgs::msg::PointCloud2 corrected_msg;
+                tf2::doTransform(*msg, corrected_msg, correction_transform);
+                
+                // 再执行从相机坐标系到base_link的坐标变换
+                tf2::doTransform(corrected_msg, transformed_cloud, 
                                tf_buffer_->lookupTransform("base_link", source_frame, 
                                                           msg->header.stamp));
                 
                 RCLCPP_INFO(node_->get_logger(), 
-                           "[%s] ✓ 点云已转换到 base_link 坐标系", 
+                           "[%s] ✓ 点云已修正坐标系并转换到 base_link", 
                            this->name().c_str());
                 
                 // 保存转换后的点云

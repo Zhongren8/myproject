@@ -17,8 +17,8 @@
             <!-- 步骤1: 移动到左侧拍照位姿 -->
             <MoveToNamedPose 
                 pose_name="point_cloud_capture_left"
-                velocity_scale="0.5"
-                acceleration_scale="0.5"
+                velocity_scale="0.3"
+                acceleration_scale="0.3"
                 name="move_to_left_capture_pose"/>
             
             <!-- 步骤2a: 获取左侧点云数据 -->
@@ -34,8 +34,8 @@
             <!-- 步骤3: 移动到右侧拍照位姿 -->
             <MoveToNamedPose 
                 pose_name="point_cloud_capture_right"
-                velocity_scale="0.5"
-                acceleration_scale="0.5"
+                velocity_scale="0.3"
+                acceleration_scale="0.3"
                 name="move_to_right_capture_pose"/>
             
             <!-- 步骤4a: 获取右侧点云数据 -->

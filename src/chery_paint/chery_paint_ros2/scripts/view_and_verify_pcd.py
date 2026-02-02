@@ -133,8 +133,8 @@ def main():
     ax.set_zlabel('Z (m)', fontsize=10)
     ax.set_title(f'Point Cloud Preview ({len(points)} points displayed)', fontsize=14, pad=10)
     
-    # 设置俯视视角（从上往下看）
-    ax.view_init(elev=90, azim=-90)
+    # 设置俯视视角（从上往下看，方位角135度）
+    ax.view_init(elev=90, azim=135)
     
     # 添加提示文本
     fig.text(0.5, 0.08, 'Please choose whether to save the point cloud data', 

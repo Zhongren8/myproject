@@ -93,8 +93,8 @@ bool SavePointCloud::savePointCloudToPCD(
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr pcl_cloud(new pcl::PointCloud<pcl::PointXYZRGB>);
     pcl::fromROSMsg(*cloud_msg, *pcl_cloud);
 
-    // 保存为 PCD 文件（二进制格式，压缩）
-    if (pcl::io::savePCDFileBinary(filename, *pcl_cloud) == -1)
+    // 保存为 PCD 文件（ASCII格式，兼容性更好）
+    if (pcl::io::savePCDFileASCII(filename, *pcl_cloud) == -1)
     {
         return false;
     }

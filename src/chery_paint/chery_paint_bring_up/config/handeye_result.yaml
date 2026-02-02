@@ -38,5 +38,5 @@ handeye_calibration:
   # 坐标系定义
   frames:
     camera_frame: "mechmind_camera"      # 相机坐标系名称
-    end_effector_frame: "ee_link"          # 末端执行器坐标系名称
+    end_effector_frame: "wrist3_Link"          # 末端执行器坐标系名称
     base_frame: "base_link"              # 机器人基座坐标系名称
