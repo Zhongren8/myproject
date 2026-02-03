@@ -51,8 +51,6 @@
     # ========== 轨迹记录节点配置 ==========
     scene_trajectory:
       # 末端坐标系名称（用于轨迹记录）
-      # ee_link: 末端执行器坐标系（含TCP偏移，推荐）
-      # wrist3_Link: 法兰盘坐标系（无TCP偏移）
-      end_effector_frame: "ee_link"
+      trajectory_record_frame: "gripper_top"
       # 轨迹记录频率 (Hz)
       recording_rate: 50.0

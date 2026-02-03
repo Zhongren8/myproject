@@ -84,8 +84,8 @@ public:
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
         // 声明并读取末端坐标系参数
-        this->declare_parameter("end_effector_frame", "ee_link");
-        end_effector_frame_ = this->get_parameter("end_effector_frame").as_string();
+        this->declare_parameter("trajectory_record_frame", "ee_link");
+        end_effector_frame_ = this->get_parameter("trajectory_record_frame").as_string();
         RCLCPP_INFO(this->get_logger(), "使用末端坐标系: %s", end_effector_frame_.c_str());
 
         // 创建末端轨迹发布器
