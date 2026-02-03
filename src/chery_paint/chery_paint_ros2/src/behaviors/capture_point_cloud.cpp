@@ -49,9 +49,9 @@ void CapturePointCloud::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
         sensor_msgs::msg::PointCloud2 transformed_cloud;
         try
         {
-            // 循环尝试获取新鲜的TF变换（最多5秒）
+            // 循环尝试获取新鲜的TF变换（最多2秒）
             auto start_time = std::chrono::steady_clock::now();
-            const double timeout_seconds = 5.0;
+            const double timeout_seconds = 2.0;
             const double freshness_threshold = 0.5;  // TF时间戳新鲜度阈值（秒）
             bool tf_found = false;
             geometry_msgs::msg::TransformStamped transform;

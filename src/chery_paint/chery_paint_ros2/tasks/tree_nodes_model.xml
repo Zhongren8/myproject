@@ -26,6 +26,9 @@
             <input_port name="velocity_scale" type="double" default="0.100000">速度缩放因子</input_port>
             <input_port name="pose_name" type="std::string">目标位姿名称</input_port>
         </Action>
+        <Decorator ID="Retry">
+            <input_port name="num_attempts" type="int">Execute again a failing child up to N times. Use -1 to create an infinite loop.</input_port>
+        </Decorator>
         <Action ID="SavePointCloud">
             <input_port name="save_directory" type="std::string" default="保存目录路径">/home/xuhongwei/AUBO_i10/point_cloud_data</input_port>
             <input_port name="right_color_image" type="std::shared_ptr&lt;sensor_msgs::msg::Image_&lt;std::allocator&lt;void&gt; &gt; &gt;">右侧彩色图像</input_port>

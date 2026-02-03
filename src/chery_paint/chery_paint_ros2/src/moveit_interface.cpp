@@ -57,12 +57,20 @@ bool MoveItInterface::moveToJointPosition(
         return false;
     }
 
+    // 等待状态更新并刷新当前状态（避免状态偏差）
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    move_group_->setStartStateToCurrentState();
+
     // 设置速度和加速度缩放因子
     move_group_->setMaxVelocityScalingFactor(velocity_scale);
     move_group_->setMaxAccelerationScalingFactor(acceleration_scale);
 
     // 设置目标关节位置
     move_group_->setJointValueTarget(joint_positions);
+
+    // 设置规划时间和尝试次数
+    move_group_->setPlanningTime(10.0);
+    move_group_->setNumPlanningAttempts(10);
 
     // 执行运动
     auto result = move_group_->move();
@@ -347,6 +355,9 @@ void MoveItInterface::configureCollisionAvoidance()
     // 设置目标位置容差（适当放宽以便更容易找到避障路径）
     move_group_->setGoalPositionTolerance(0.001);   // 1mm
     move_group_->setGoalOrientationTolerance(0.01); // ~0.57度
+    
+    // 设置关节容差（放宽以避免轨迹执行后状态偏差问题）
+    move_group_->setGoalJointTolerance(0.05);  // 0.05弧度 (~2.86度)
 
     // 设置工作空间边界（根据实际机器人工作空间调整）
     move_group_->setWorkspace(-2.0, -2.0, -2.0, 2.0, 2.0, 2.0);
@@ -356,6 +367,7 @@ void MoveItInterface::configureCollisionAvoidance()
     RCLCPP_INFO(node_->get_logger(), "  - 规划尝试次数: %d", 10);
     RCLCPP_INFO(node_->get_logger(), "  - 位置容差: 1mm");
     RCLCPP_INFO(node_->get_logger(), "  - 姿态容差: 0.01rad");
+    RCLCPP_INFO(node_->get_logger(), "  - 关节容差: 0.05rad (~2.86°)");
 }
 
 void MoveItInterface::refreshPlanningScene()

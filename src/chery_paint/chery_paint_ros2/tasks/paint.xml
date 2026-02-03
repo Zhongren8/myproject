@@ -13,6 +13,12 @@
 <root BTCPP_format="4">
     <BehaviorTree ID="Paint">
         <Sequence name="paint_sequence">
+
+            <MoveToNamedPose 
+                name="move_to_home"
+                pose_name="home"
+                velocity_scale="0.1"
+                acceleration_scale="0.1"/>
             
             <!-- 步骤1: 移动到左侧拍照位姿 -->
             <MoveToNamedPose 
@@ -26,10 +32,12 @@
                 name="wait_left_stable"
                 delay_seconds="0.5"/>
             
-            <!-- 步骤3: 获取左侧点云数据 -->
-            <CapturePointCloud 
-                name="capture_left_point_cloud"
-                point_cloud="{left_point_cloud}"/>
+            <!-- 步骤3: 获取左侧点云数据（最多重试3次）-->
+            <Retry num_attempts="3" name="retry_capture_left">
+                <CapturePointCloud 
+                    name="capture_left_point_cloud"
+                    point_cloud="{left_point_cloud}"/>
+            </Retry>
             
             <!-- 步骤4: 移动到右侧拍照位姿 -->
             <MoveToNamedPose 
@@ -43,17 +51,19 @@
                 name="wait_right_stable"
                 delay_seconds="0.5"/>
             
-            <!-- 步骤6: 获取右侧点云数据 -->
-            <CapturePointCloud 
-                name="capture_right_point_cloud"
-                point_cloud="{right_point_cloud}"/>
+            <!-- 步骤6: 获取右侧点云数据（最多重试3次）-->
+            <Retry num_attempts="3" name="retry_capture_right">
+                <CapturePointCloud 
+                    name="capture_right_point_cloud"
+                    point_cloud="{right_point_cloud}"/>
+            </Retry>
             
             <!-- 步骤7: 移动到预喷漆位姿 -->
-            <!-- <MoveToNamedPose 
+            <MoveToNamedPose 
                 name="move_to_pre_paint"
                 pose_name="pre_paint"
                 velocity_scale="0.1"
-                acceleration_scale="0.1"/> -->
+                acceleration_scale="0.1"/>
             
             <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
             <CalculatePaintTrajectory 
@@ -62,12 +72,18 @@
                 right_point_cloud="{right_point_cloud}"
                 waypoints="{paint_waypoints}"
                 timeout="60.0"/>
+
+            <ToggleTrajectoryRecording command="start_with_reset"       
+                timeout="5.0"/>
             
             <!-- 步骤9: 执行喷漆轨迹 -->
             <ExecutePaintTrajectory 
                 name="execute_paint_trajectory"
                 waypoints="{paint_waypoints}"
                 cartesian_speed="0.05"/>
+
+            <ToggleTrajectoryRecording command="stop" 
+                timeout="5.0"/>
             
             <!-- 步骤10: 返回Home位姿 -->
             <MoveToNamedPose 
