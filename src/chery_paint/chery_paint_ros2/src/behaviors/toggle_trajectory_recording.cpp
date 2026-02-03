@@ -73,7 +73,7 @@ BT::NodeStatus ToggleTrajectoryRecording::onStart()
                command_.c_str(), service_timeout_);
     
     // 检查服务是否可用
-    if (!client_->wait_for_service(std::chrono::duration<double>(1.0))) {
+    if (!client_->wait_for_service(std::chrono::duration<double>(service_timeout_))) {
         RCLCPP_WARN(node_->get_logger(), 
                    "[ToggleTrajectoryRecording] 轨迹控制服务不可用，等待中...");
     }
