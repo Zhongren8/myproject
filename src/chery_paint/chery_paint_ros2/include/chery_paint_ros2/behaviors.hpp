@@ -239,6 +239,7 @@ private:
     std::vector<geometry_msgs::msg::Pose> waypoints_;
     bool execution_started_;
     std::future<bool> execution_future_;
+    std::string original_end_effector_;  // @@@保存原始末端执行器，用于恢复
 };
 
 // ============================================================================

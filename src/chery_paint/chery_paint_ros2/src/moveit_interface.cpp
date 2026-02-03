@@ -140,16 +140,35 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
                 waypoints.size(), desired_cart_vel);
 
+    // 打印当前末端执行器
+    std::string ee_link = move_group_->getEndEffectorLink();
+    RCLCPP_INFO(node_->get_logger(), "当前末端执行器: %s", ee_link.c_str());
+    
+    // 打印第一个waypoint用于调试
+    if (!waypoints.empty()) {
+        const auto& first = waypoints[0];
+        RCLCPP_INFO(node_->get_logger(), "第1个waypoint: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
+                    first.position.x, first.position.y, first.position.z,
+                    first.orientation.x, first.orientation.y, first.orientation.z, first.orientation.w);
+    }
+
     // 使用当前缓存的状态作为起始状态（与 trajectory_following.cpp 一致）
     move_group_->setStartStateToCurrentState();
 
     double fraction = move_group_->computeCartesianPath(
         waypoints, 0.01, 0.0, trajectory, true);
 
-    RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%%", fraction * 100.0);
-
-    if (fraction < 0.9)
-    {
+    RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%% (计算出%zu个点)",
+                fraction * 100.0, trajectory.joint_trajectory.points.size());
+    
+    // 如果失败，打印大概在哪个waypoint失败
+    if (fraction < 0.9) {
+        size_t failed_index = static_cast<size_t>(fraction * waypoints.size());
+        if (failed_index < waypoints.size()) {
+            const auto& failed = waypoints[failed_index];
+            RCLCPP_ERROR(node_->get_logger(), "大约在第%zu个waypoint失败: pos[%.3f, %.3f, %.3f]",
+                        failed_index, failed.position.x, failed.position.y, failed.position.z);
+        }
         RCLCPP_ERROR(node_->get_logger(), "规划失败，完成度不足90%%");
         return false;
     }

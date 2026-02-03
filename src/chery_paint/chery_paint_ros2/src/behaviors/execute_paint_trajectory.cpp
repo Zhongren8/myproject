@@ -2,17 +2,16 @@
  * @file execute_paint_trajectory.cpp
  * @brief 执行喷漆轨迹的行为实现
  * 
- * 从黑板获取轨迹点（通过 GetPaintTrajectory 行为获取），
+ * 从黑板获取轨迹点（通过 CalculatePaintTrajectory 行为计算得到），
  * 规划笛卡尔路径并执行，支持速度调制（转弯减速）。
  * 
- * 注意：轨迹点是针对 gripper_top 坐标系的，但 MoveIt 使用 wrist3_Link，
- * 因此需要通过 TF 转换将目标点转换到 wrist3_Link 坐标系。
+ * 坐标系说明：
+ * - 输入的轨迹点是在 base_link 坐标系下的位姿，表示末端执行器的目标位姿
+ * - 使用 MoveIt2 的 setEndEffectorLink() 设置末端执行器坐标系
+ * - MoveIt2 会自动处理末端执行器与关节之间的运动学
  */
 
 #include "chery_paint_ros2/behaviors.hpp"
-#include <tf2_ros/buffer.h>
-#include <tf2_ros/transform_listener.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 ExecutePaintTrajectory::ExecutePaintTrajectory(const std::string &name, const BT::NodeConfig &config)
     : BT::StatefulActionNode(name, config), execution_started_(false)
@@ -42,7 +41,7 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     std::string end_effector_frame = config().blackboard->get<std::string>("end_effector_frame");
     RCLCPP_INFO(node->get_logger(), "[%s] 使用末端执行器坐标系: %s", name().c_str(), end_effector_frame.c_str());
 
-    // 从黑板获取轨迹点（针对 end_effector_frame 坐标系）
+    // 从黑板获取轨迹点（在 base_link 坐标系下，表示 end_effector_frame 的目标位姿）
     auto waypoints_input = getInput<std::vector<geometry_msgs::msg::Pose>>("waypoints");
     if (!waypoints_input || waypoints_input.value().empty())
     {
@@ -50,51 +49,19 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         return BT::NodeStatus::FAILURE;
     }
     
-    auto target_waypoints = waypoints_input.value();
+    waypoints_ = waypoints_input.value();
     RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点（%s 坐标系）", 
-                name().c_str(), target_waypoints.size(), end_effector_frame.c_str());
+                name().c_str(), waypoints_.size(), end_effector_frame.c_str());
 
-    // 获取从 end_effector_frame 到 wrist3_Link 的静态变换
-    tf2_ros::Buffer tf_buffer(node->get_clock());
-    tf2_ros::TransformListener tf_listener(tf_buffer);
+    // 使用 MoveIt2 原生接口设置末端执行器坐标系
+    // 保存原始末端执行器，用于稍后恢复
+    original_end_effector_ = moveit_interface->getMoveGroup()->getEndEffectorLink();
+    RCLCPP_INFO(node->get_logger(), "[%s] 原始末端执行器: %s", name().c_str(), original_end_effector_.c_str());
     
-    geometry_msgs::msg::TransformStamped target_to_wrist;
-    try {
-        // 等待 TF 变换可用
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        target_to_wrist = tf_buffer.lookupTransform(
-            "wrist3_Link", end_effector_frame, 
-            tf2::TimePointZero, 
-            tf2::durationFromSec(1.0));
-        
-        RCLCPP_INFO(node->get_logger(), "[%s] 获取到 %s -> wrist3_Link 变换: [%.3f, %.3f, %.3f]",
-                   name().c_str(),
-                   end_effector_frame.c_str(),
-                   target_to_wrist.transform.translation.x,
-                   target_to_wrist.transform.translation.y,
-                   target_to_wrist.transform.translation.z);
-    }
-    catch (const tf2::TransformException& ex) {
-        RCLCPP_ERROR(node->get_logger(), "[%s] 无法获取 TF 变换: %s", name().c_str(), ex.what());
-        return BT::NodeStatus::FAILURE;
-    }
-
-    // 将轨迹点从 end_effector_frame 坐标系转换到 wrist3_Link 坐标系
-    waypoints_.clear();
-    waypoints_.reserve(target_waypoints.size());
-    
-    for (const auto& target_pose : target_waypoints) {
-        geometry_msgs::msg::PoseStamped target_pose_stamped;
-        target_pose_stamped.header.frame_id = end_effector_frame;
-        target_pose_stamped.pose = target_pose;
-        
-        geometry_msgs::msg::PoseStamped wrist_pose_stamped;
-        tf2::doTransform(target_pose_stamped, wrist_pose_stamped, target_to_wrist);
-        
-        waypoints_.push_back(wrist_pose_stamped.pose);
-    }
-    
-    RCLCPP_INFO(node->get_logger(), "[%s] 已将轨迹从 %s 转换到 wrist3_Link 坐标系", name().c_str(), end_effector_frame.c_str());
+    // 设置新的末端执行器坐标系
+    moveit_interface->getMoveGroup()->setEndEffectorLink(end_effector_frame);
+    RCLCPP_INFO(node->get_logger(), "[%s] 已将末端执行器设置为: %s", 
+                name().c_str(), moveit_interface->getMoveGroup()->getEndEffectorLink().c_str());
 
     // 获取速度参数
     double cartesian_speed = getInput<double>("cartesian_speed").value_or(0.05);
@@ -156,6 +123,16 @@ BT::NodeStatus ExecutePaintTrajectory::onRunning()
         waypoints_.clear();
 
         auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
+        auto moveit_interface = config().blackboard->get<MoveItInterface::Ptr>("moveit_interface");
+        
+        // 恢复原始末端执行器
+        if (moveit_interface && !original_end_effector_.empty())
+        {
+            moveit_interface->getMoveGroup()->setEndEffectorLink(original_end_effector_);
+            RCLCPP_INFO(node->get_logger(), "[%s] 已恢复末端执行器为: %s", 
+                        name().c_str(), original_end_effector_.c_str());
+        }
+        
         if (success)
         {
             RCLCPP_INFO(node->get_logger(), "✓ [%s] 喷漆轨迹执行成功", name().c_str());
@@ -181,6 +158,14 @@ void ExecutePaintTrajectory::onHalted()
     if (moveit_interface)
     {
         moveit_interface->getMoveGroup()->stop();
+        
+        // 恢复原始末端执行器
+        if (!original_end_effector_.empty())
+        {
+            moveit_interface->getMoveGroup()->setEndEffectorLink(original_end_effector_);
+            RCLCPP_INFO(node->get_logger(), "[%s] 已恢复末端执行器为: %s", 
+                        name().c_str(), original_end_effector_.c_str());
+        }
     }
 
     execution_started_ = false;
