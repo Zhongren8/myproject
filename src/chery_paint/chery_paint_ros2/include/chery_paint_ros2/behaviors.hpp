@@ -27,6 +27,8 @@
 #include "chery_paint_ros2/moveit_interface.hpp"
 #include "chery_paint_msg/srv/get_paint_trajectory.hpp"
 #include "chery_paint_msg/srv/send_command.hpp"
+#include "chery_paint_msg/srv/publish_point_cloud.hpp"
+#include "chery_paint_msg/srv/publish_trajectory.hpp"
 
 #include <string>
 #include <vector>
@@ -145,8 +147,9 @@ private:
     double timeout_;
     std::chrono::steady_clock::time_point start_time_;
     
-    // 轨迹发布器（用于RViz可视化）
-    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trajectory_pub_;
+    // 服务客户端（发送给持续发布节点）
+    rclcpp::Client<chery_paint_msg::srv::PublishPointCloud>::SharedPtr cloud_client_;
+    rclcpp::Client<chery_paint_msg::srv::PublishTrajectory>::SharedPtr trajectory_client_;
     
     // 异步计算
     std::future<bool> compute_future_;
@@ -157,7 +160,8 @@ private:
     bool computeTrajectoryFromPointClouds(
         const sensor_msgs::msg::PointCloud2::SharedPtr& left_cloud,
         const sensor_msgs::msg::PointCloud2::SharedPtr& right_cloud,
-        std::vector<geometry_msgs::msg::Pose>& waypoints);
+        std::vector<geometry_msgs::msg::Pose>& waypoints,
+        sensor_msgs::msg::PointCloud2::SharedPtr& downsampled_cloud_out);
 };
 
 }  // namespace chery_paint

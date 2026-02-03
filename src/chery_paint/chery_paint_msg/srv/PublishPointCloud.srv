@@ -1,0 +1,5 @@
+# 发布点云服务
+sensor_msgs/PointCloud2 cloud
+---
+bool success
+string message

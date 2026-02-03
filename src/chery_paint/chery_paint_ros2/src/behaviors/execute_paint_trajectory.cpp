@@ -108,6 +108,12 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     RCLCPP_INFO(node->get_logger(), "[%s] 添加退出点，共 %zu 个轨迹点", 
                 name().c_str(), waypoints_.size());
 
+    // 确保 MoveIt 使用当前状态作为起始状态（避免奇怪的规划）
+    RCLCPP_INFO(node->get_logger(), "[%s] 刷新机械臂当前状态...", name().c_str());
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    moveit_interface->getMoveGroup()->setStartStateToCurrentState();
+    RCLCPP_INFO(node->get_logger(), "[%s] ✓ 已将开始状态设置为当前状态", name().c_str());
+
     // 规划轨迹（带速度调制）
     moveit_msgs::msg::RobotTrajectory trajectory;
     bool plan_success = moveit_interface->planCartesianTrajectoryWithVelocityModulation(

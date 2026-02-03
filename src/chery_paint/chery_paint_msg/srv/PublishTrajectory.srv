@@ -1,0 +1,5 @@
+# 发布轨迹服务
+nav_msgs/Path trajectory
+---
+bool success
+string message

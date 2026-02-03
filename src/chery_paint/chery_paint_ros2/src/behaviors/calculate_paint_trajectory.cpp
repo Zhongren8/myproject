@@ -101,21 +101,46 @@ BT::NodeStatus CalculatePaintTrajectory::onStart()
     start_time_ = std::chrono::steady_clock::now();
     computed_waypoints_.clear();
     
-    // 创建轨迹发布器（用于RViz可视化）
-    if (!trajectory_pub_)
+    // 创建服务客户端（发送给持续发布节点）
+    if (!cloud_client_)
     {
-        trajectory_pub_ = node_->create_publisher<nav_msgs::msg::Path>(
-            "calculated_paint_trajectory", 10);
+        cloud_client_ = node_->create_client<chery_paint_msg::srv::PublishPointCloud>(
+            "publish_point_cloud");
+    }
+    if (!trajectory_client_)
+    {
+        trajectory_client_ = node_->create_client<chery_paint_msg::srv::PublishTrajectory>(
+            "publish_trajectory");
     }
     
     // 启动异步计算
     computation_started_ = true;
     compute_future_ = std::async(std::launch::async, 
         [this, left_cloud, right_cloud]() {
-            return computeTrajectoryFromPointClouds(
+            sensor_msgs::msg::PointCloud2::SharedPtr temp_cloud;
+            bool success = computeTrajectoryFromPointClouds(
                 left_cloud.value(), 
                 right_cloud.value(), 
-                computed_waypoints_);
+                computed_waypoints_,
+                temp_cloud);
+            if (success && temp_cloud) {
+                // 通过服务发送降采样点云到持续发布节点
+                auto request = std::make_shared<chery_paint_msg::srv::PublishPointCloud::Request>();
+                request->cloud = *temp_cloud;
+                
+                auto future = cloud_client_->async_send_request(request);
+                if (future.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
+                    auto response = future.get();
+                    if (response->success) {
+                        RCLCPP_INFO(node_->get_logger(), 
+                                   "[CalculatePaintTrajectory] ✓ %s", response->message.c_str());
+                    }
+                } else {
+                    RCLCPP_WARN(node_->get_logger(), 
+                               "[CalculatePaintTrajectory] 发送点云服务超时");
+                }
+            }
+            return success;
         });
     
     return BT::NodeStatus::RUNNING;
@@ -147,12 +172,11 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
             // 输出轨迹点到黑板
             setOutput("waypoints", computed_waypoints_);
             
-            // 发布轨迹到话题用于RViz可视化
+            // 构建完整轨迹消息并通过服务发送到持续发布节点（不做降采样，发送原始数据）
             nav_msgs::msg::Path trajectory_msg;
             trajectory_msg.header.frame_id = "base_link";
             trajectory_msg.header.stamp = node_->now();
             
-            // 将 Pose 数组转换为 PoseStamped 数组
             for (const auto& pose : computed_waypoints_) {
                 geometry_msgs::msg::PoseStamped pose_stamped;
                 pose_stamped.header = trajectory_msg.header;
@@ -160,13 +184,24 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
                 trajectory_msg.poses.push_back(pose_stamped);
             }
             
-            trajectory_pub_->publish(trajectory_msg);
+            auto request = std::make_shared<chery_paint_msg::srv::PublishTrajectory::Request>();
+            request->trajectory = trajectory_msg;
+            
+            auto future = trajectory_client_->async_send_request(request);
+            if (future.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
+                auto response = future.get();
+                if (response->success) {
+                    RCLCPP_INFO(node_->get_logger(), 
+                               "[CalculatePaintTrajectory] ✓ %s", response->message.c_str());
+                }
+            } else {
+                RCLCPP_WARN(node_->get_logger(), 
+                           "[CalculatePaintTrajectory] 发送轨迹服务超时");
+            }
             
             RCLCPP_INFO(node_->get_logger(), 
                        "[CalculatePaintTrajectory] ✓ 计算完成，共 %zu 个轨迹点（耗时 %.2fs）",
                        computed_waypoints_.size(), elapsed_seconds);
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[CalculatePaintTrajectory] ✓ 轨迹已发布到话题: calculated_paint_trajectory");
             
             return BT::NodeStatus::SUCCESS;
         } else {
@@ -214,7 +249,8 @@ static std::string executeCommand(const std::string& cmd)
 bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     const sensor_msgs::msg::PointCloud2::SharedPtr& left_cloud,
     const sensor_msgs::msg::PointCloud2::SharedPtr& right_cloud,
-    std::vector<geometry_msgs::msg::Pose>& waypoints)
+    std::vector<geometry_msgs::msg::Pose>& waypoints,
+    sensor_msgs::msg::PointCloud2::SharedPtr& downsampled_cloud_out)
 {
     // ========== 从ROS参数获取路径配置 ==========
     std::string template_cloud = node_->get_parameter("nicp.template_cloud").as_string();
@@ -258,14 +294,10 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     
     RCLCPP_INFO(node_->get_logger(), "  保存目录: %s", session_dir.c_str());
     
-    const std::string left_cloud_file = session_dir + "/left_cloud.txt";  // 保存左侧点云
-    const std::string right_cloud_file = session_dir + "/right_cloud.txt";  // 保存右侧点云
-    const std::string actual_cloud_file = session_dir + "/actual_cloud.txt";  // 合并后的实际点云
     const std::string output_aligned = session_dir + "/aligned_cloud.txt";
     const std::string transformed_trajectory = session_dir + "/trajectory_transformed.csv";
-    const std::string final_trajectory_file = session_dir + "/final_trajectory.csv";  // 最终轨迹
     
-    // ========== 步骤1: 保存左右点云并合并为实际点云 ==========
+    // ========== 步骤1: 保存并合并左右点云 ==========
     RCLCPP_INFO(node_->get_logger(), "  [1/5] 保存并合并左右点云...");
     
     // 转换左点云（包含RGB颜色）
@@ -279,81 +311,45 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     RCLCPP_INFO(node_->get_logger(), "    左点云: %zu 点, 右点云: %zu 点", 
                left_pcl->size(), right_pcl->size());
     
-    // 保存左点云（调试用，包含RGB）
-    std::ofstream left_file(left_cloud_file);
-    if (left_file.is_open()) {
-        for (const auto& point : left_pcl->points) {
-            if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z)) {
-                left_file << (point.x * 1000.0) << " " 
-                         << (point.y * 1000.0) << " " 
-                         << (point.z * 1000.0) << " "
-                         << (int)point.r << " "
-                         << (int)point.g << " "
-                         << (int)point.b << "\n";
-            }
-        }
-        left_file.close();
-        RCLCPP_INFO(node_->get_logger(), "    左点云已保存到: %s", left_cloud_file.c_str());
+    // 合并点云并发布降采样版本用于RViz可视化
+    pcl::PointCloud<pcl::PointXYZRGB>::Ptr merged_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
+    *merged_pcl = *left_pcl + *right_pcl;
+    
+    // 降采样：每100个点保留1个
+    sensor_msgs::msg::PointCloud2 merged_cloud_msg;
+    pcl::toROSMsg(*merged_pcl, merged_cloud_msg);
+    merged_cloud_msg.header.frame_id = "base_link";
+    merged_cloud_msg.header.stamp = rclcpp::Clock().now();
+    
+    auto downsampled_cloud = std::make_shared<sensor_msgs::msg::PointCloud2>();
+    downsampled_cloud->header = merged_cloud_msg.header;
+    downsampled_cloud->height = 1;
+    downsampled_cloud->is_dense = merged_cloud_msg.is_dense;
+    downsampled_cloud->is_bigendian = merged_cloud_msg.is_bigendian;
+    downsampled_cloud->fields = merged_cloud_msg.fields;
+    downsampled_cloud->point_step = merged_cloud_msg.point_step;
+    
+    const size_t downsample_rate = 100;
+    size_t original_point_count = merged_cloud_msg.width * merged_cloud_msg.height;
+    size_t downsampled_point_count = (original_point_count + downsample_rate - 1) / downsample_rate;
+    
+    downsampled_cloud->width = downsampled_point_count;
+    downsampled_cloud->row_step = downsampled_cloud->point_step * downsampled_cloud->width;
+    downsampled_cloud->data.reserve(downsampled_cloud->row_step);
+    
+    for (size_t i = 0; i < original_point_count; i += downsample_rate)
+    {
+        size_t byte_offset = i * merged_cloud_msg.point_step;
+        downsampled_cloud->data.insert(
+            downsampled_cloud->data.end(),
+            merged_cloud_msg.data.begin() + byte_offset,
+            merged_cloud_msg.data.begin() + byte_offset + merged_cloud_msg.point_step
+        );
     }
     
-    // 保存右点云（调试用，包含RGB）
-    std::ofstream right_file(right_cloud_file);
-    if (right_file.is_open()) {
-        for (const auto& point : right_pcl->points) {
-            if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z)) {
-                right_file << (point.x * 1000.0) << " " 
-                         << (point.y * 1000.0) << " " 
-                         << (point.z * 1000.0) << " "
-                         << (int)point.r << " "
-                         << (int)point.g << " "
-                         << (int)point.b << "\n";
-            }
-        }
-        right_file.close();
-        RCLCPP_INFO(node_->get_logger(), "    右点云已保存到: %s", right_cloud_file.c_str());
-    }
-    
-    // 合并点云并保存（包含RGB颜色）
-    std::ofstream actual_file(actual_cloud_file);
-    if (!actual_file.is_open()) {
-        RCLCPP_ERROR(node_->get_logger(), "无法创建文件: %s", actual_cloud_file.c_str());
-        return false;
-    }
-    
-    int valid_points = 0;
-    
-    // 保存左点云（XYZ + RGB）
-    for (const auto& point : left_pcl->points) {
-        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
-            continue;
-        }
-        // 格式：x y z r g b（坐标单位：毫米，颜色：0-255）
-        actual_file << (point.x * 1000.0) << " " 
-                    << (point.y * 1000.0) << " " 
-                    << (point.z * 1000.0) << " "
-                    << (int)point.r << " "
-                    << (int)point.g << " "
-                    << (int)point.b << "\n";
-        valid_points++;
-    }
-    
-    // 保存右点云（XYZ + RGB）
-    for (const auto& point : right_pcl->points) {
-        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
-            continue;
-        }
-        actual_file << (point.x * 1000.0) << " " 
-                    << (point.y * 1000.0) << " " 
-                    << (point.z * 1000.0) << " "
-                    << (int)point.r << " "
-                    << (int)point.g << " "
-                    << (int)point.b << "\n";
-        valid_points++;
-    }
-    
-    actual_file.close();
-    RCLCPP_INFO(node_->get_logger(), "    合并后共 %d 个有效点（含RGB），已保存到 %s", 
-               valid_points, actual_cloud_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), 
+               "    合并点云已降采样 (原始: %zu 点, 降采样: %zu 点)", 
+               original_point_count, downsampled_point_count);
     
     // 同时保存纯XYZ版本供NICP使用（NICP不支持RGB）
     const std::string actual_cloud_xyz = session_dir + "/actual_cloud_xyz.txt";
@@ -363,6 +359,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
+    int valid_points = 0;
     // 保存纯XYZ数据
     for (const auto& point : left_pcl->points) {
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
@@ -371,6 +368,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         xyz_file << (point.x * 1000.0) << " " 
                 << (point.y * 1000.0) << " " 
                 << (point.z * 1000.0) << "\n";
+        valid_points++;
     }
     
     for (const auto& point : right_pcl->points) {
@@ -380,10 +378,12 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         xyz_file << (point.x * 1000.0) << " " 
                 << (point.y * 1000.0) << " " 
                 << (point.z * 1000.0) << "\n";
+        valid_points++;
     }
     
     xyz_file.close();
-    RCLCPP_INFO(node_->get_logger(), "    纯XYZ点云已保存到: %s (供NICP使用)", actual_cloud_xyz.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    纯XYZ点云已保存 (供NICP使用): %s (%d 点)", 
+               actual_cloud_xyz.c_str(), valid_points);
     
     if (valid_points == 0) {
         RCLCPP_ERROR(node_->get_logger(), "合并后的点云为空");
@@ -394,7 +394,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     // source = 模板点云 (glass_1.csv)
     // target = 实际点云 (合并的左右点云，仅XYZ)
     // 配准后得到：模板 → 实际 的变换矩阵
-    RCLCPP_INFO(node_->get_logger(), "  [2/5] 调用NICP进行点云配准...");
+    RCLCPP_INFO(node_->get_logger(), "  [2/4] 调用NICP进行点云配准...");
     RCLCPP_INFO(node_->get_logger(), "    source(模板): %s", template_cloud.c_str());
     RCLCPP_INFO(node_->get_logger(), "    target(实际XYZ): %s", actual_cloud_xyz.c_str());
     
@@ -435,7 +435,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤3: 调用transform_trajectory转换基准轨迹 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [3/5] 调用transform_trajectory转换轨迹...");
+    RCLCPP_INFO(node_->get_logger(), "  [3/4] 调用transform_trajectory转换轨迹...");
     
     if (!std::filesystem::exists(base_trajectory)) {
         RCLCPP_ERROR(node_->get_logger(), "基准轨迹文件不存在: %s", base_trajectory.c_str());
@@ -460,7 +460,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [4/5] 读取轨迹并转换为Pose数组...");
+    RCLCPP_INFO(node_->get_logger(), "  [4/4] 读取轨迹并转换为Pose数组...");
     
     std::ifstream traj_file(transformed_trajectory);
     if (!traj_file.is_open()) {
@@ -534,34 +534,17 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         }
     }
     
-    // ========== 步骤5: 保存最终轨迹（调试用）==========
-    RCLCPP_INFO(node_->get_logger(), "  [5/5] 保存最终轨迹到文件...");
-    std::ofstream final_file(final_trajectory_file);
-    if (final_file.is_open()) {
-        // 直接保存数据，不添加注释（兼容CloudCompare）
-        for (const auto& pose : waypoints) {
-            // 位置转换为毫米，颜色设为红色(255, 0, 0)
-            final_file << (pose.position.x * 1000.0) << " "
-                      << (pose.position.y * 1000.0) << " "
-                      << (pose.position.z * 1000.0) << " "
-                      << "255 0 0\n";
-        }
-        final_file.close();
-        RCLCPP_INFO(node_->get_logger(), "    最终轨迹点云已保存到: %s (红色标记)", final_trajectory_file.c_str());
-    }
-    
-    // 保留所有中间文件用于调试
-    RCLCPP_INFO(node_->get_logger(), "  ✓ 所有中间文件已保存到: %s", session_dir.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 左点云(RGB): %s", left_cloud_file.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 右点云(RGB): %s", right_cloud_file.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 合并点云(RGB): %s", actual_cloud_file.c_str());
+    // 保留关键中间文件用于调试
+    RCLCPP_INFO(node_->get_logger(), "  ✓ 关键中间文件已保存到: %s", session_dir.c_str());
     RCLCPP_INFO(node_->get_logger(), "    - 合并点云(XYZ): %s", actual_cloud_xyz.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 配准结果: %s", output_aligned.c_str());
     RCLCPP_INFO(node_->get_logger(), "    - 转换矩阵: %s", transform_matrix_file.c_str());
     RCLCPP_INFO(node_->get_logger(), "    - 转换后轨迹: %s", transformed_trajectory.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 最终轨迹点云(红色): %s", final_trajectory_file.c_str());
+    
+    // 输出降采样点云供持续发布
+    downsampled_cloud_out = downsampled_cloud;
     
     return true;
 }
 
 }  // namespace chery_paint
+

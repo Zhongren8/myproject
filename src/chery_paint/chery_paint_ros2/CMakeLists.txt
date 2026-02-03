@@ -16,6 +16,7 @@ find_package(rclcpp_action REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 find_package(shape_msgs REQUIRED)
 find_package(moveit_msgs REQUIRED)
 find_package(moveit_ros_planning_interface REQUIRED)
@@ -157,6 +158,18 @@ ament_target_dependencies(image_collector
 target_link_libraries(image_collector ${OpenCV_LIBS})
 
 # ============================================================================
+# 点云和轨迹持续发布节点
+# ============================================================================
+add_executable(point_cloud_trajectory_pub_node src/point_cloud_trajectory_pub_node.cpp)
+ament_target_dependencies(point_cloud_trajectory_pub_node
+  rclcpp
+  sensor_msgs
+  geometry_msgs
+  nav_msgs
+  chery_paint_msg
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -171,6 +184,7 @@ install(TARGETS
   trajectory_server_node
   camera_capture_node
   image_collector
+  point_cloud_trajectory_pub_node
   DESTINATION lib/${PROJECT_NAME}
 )
 

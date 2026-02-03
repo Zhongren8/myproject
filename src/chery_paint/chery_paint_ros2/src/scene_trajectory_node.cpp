@@ -4,7 +4,7 @@
  *
  * 功能：
  * - 启动时自动添加桌面碰撞对象（机械臂安装在桌子中心）
- * - 实时获取机械臂末端位置并发布轨迹
+ * - 实时获取任意坐标系的位置并发布轨迹
  * - 提供轨迹记录控制服务（start/stop/reset/save_to_file）
  * - 通过launch文件启动，环境配置与控制逻辑分离
  */
@@ -44,12 +44,7 @@
 class SceneTrajectoryNode : public rclcpp::Node
 {
 public:
-    SceneTrajectoryNode() : Node("scene_trajectory_node",
-                            rclcpp::NodeOptions()
-                                .allow_undeclared_parameters(true)
-                                .automatically_declare_parameters_from_overrides(true)
-                                .enable_rosout(true)
-                                .use_global_arguments(false)), // 避免与其他节点的日志冲突
+    SceneTrajectoryNode() : Node("scene_trajectory_node"),
                        keep_publishing_(true),
                        is_recording_(false)
     {
@@ -83,16 +78,16 @@ public:
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-        // 声明并读取末端坐标系参数
+        // 声明并读取记录坐标系参数
         this->declare_parameter("trajectory_record_frame", "ee_link");
-        end_effector_frame_ = this->get_parameter("trajectory_record_frame").as_string();
-        RCLCPP_INFO(this->get_logger(), "使用末端坐标系: %s", end_effector_frame_.c_str());
+        trajectory_record_frame_ = this->get_parameter("trajectory_record_frame").as_string();
+        RCLCPP_INFO(this->get_logger(), "使用轨迹记录坐标系: %s", trajectory_record_frame_.c_str());
 
-        // 创建末端轨迹发布器
-        ee_trajectory_publisher_ = this->create_publisher<nav_msgs::msg::Path>("ee_trajectory", 10);
+        // 创建轨迹发布器
+        recorded_trajectory_publisher_ = this->create_publisher<nav_msgs::msg::Path>("recorded_trajectory", 10);
 
         // 初始化累积轨迹
-        ee_trajectory_path_.header.frame_id = "base_link";
+        recorded_trajectory_path_.header.frame_id = "base_link";
 
         // 创建轨迹控制服务
         trajectory_control_service_ = this->create_service<chery_paint_msg::srv::SendCommand>(
@@ -101,10 +96,10 @@ public:
                       std::placeholders::_1, std::placeholders::_2));
         RCLCPP_INFO(this->get_logger(), "✓ 轨迹控制服务已创建: ~/trajectory_control");
 
-        // 启动末端位姿发布线程
-        pose_thread_ = std::thread(&SceneTrajectoryNode::publishEndEffectorPose, this);
+        // 启动位姿发布线程
+        pose_thread_ = std::thread(&SceneTrajectoryNode::publishRecordedTrajectoryPose, this);
 
-        RCLCPP_INFO(this->get_logger(), "✓ 末端轨迹发布已启动（初始状态：未记录）");
+        RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录发布已启动（初始状态：未记录）");
     }
 
     ~SceneTrajectoryNode()
@@ -120,14 +115,14 @@ private:
     std::shared_ptr<moveit::planning_interface::PlanningSceneInterface> planning_scene_interface_;
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
-    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr ee_trajectory_publisher_;
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr recorded_trajectory_publisher_;
     rclcpp::Service<chery_paint_msg::srv::SendCommand>::SharedPtr trajectory_control_service_;
-    nav_msgs::msg::Path ee_trajectory_path_;
+    nav_msgs::msg::Path recorded_trajectory_path_;
     std::atomic<bool> keep_publishing_;
     std::atomic<bool> is_recording_;
     std::thread pose_thread_;
     std::mutex path_mutex_;
-    std::string end_effector_frame_;
+    std::string trajectory_record_frame_;
 
     /**
      * @brief 四元数转欧拉角 (RPY)
@@ -216,7 +211,7 @@ private:
     {
         std::lock_guard<std::mutex> lock(path_mutex_);
         
-        if (ee_trajectory_path_.poses.empty())
+        if (recorded_trajectory_path_.poses.empty())
         {
             RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
             return "";
@@ -261,7 +256,7 @@ private:
         file << "timestamp,x,y,z,roll,pitch,yaw\n";
         
         // 写入数据
-        for (const auto &pose_stamped : ee_trajectory_path_.poses)
+        for (const auto &pose_stamped : recorded_trajectory_path_.poses)
         {
             // 直接使用原始时间戳（秒）
             rclcpp::Time current_time(pose_stamped.header.stamp);
@@ -285,7 +280,7 @@ private:
         file.close();
         RCLCPP_INFO(this->get_logger(), 
                    "✓ 轨迹已保存: %s (%zu个点)", 
-                   filename.c_str(), ee_trajectory_path_.poses.size());
+                   filename.c_str(), recorded_trajectory_path_.poses.size());
         
         return filename;
     }
@@ -341,7 +336,7 @@ private:
             size_t current_count = 0;
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                current_count = ee_trajectory_path_.poses.size();
+                current_count = recorded_trajectory_path_.poses.size();
             }
             response->success = true;
             response->message = "轨迹记录已开始（当前已有 " + std::to_string(current_count) + " 个点）";
@@ -352,10 +347,10 @@ private:
             // 先清空再开始记录
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                size_t old_count = ee_trajectory_path_.poses.size();
-                ee_trajectory_path_.poses.clear();
-                ee_trajectory_path_.header.stamp = this->now();
-                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                size_t old_count = recorded_trajectory_path_.poses.size();
+                recorded_trajectory_path_.poses.clear();
+                recorded_trajectory_path_.header.stamp = this->now();
+                recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
                 if (old_count > 0) {
                     RCLCPP_INFO(this->get_logger(), "  已清空 %zu 个旧轨迹点", old_count);
                 }
@@ -371,7 +366,7 @@ private:
             size_t pose_count = 0;
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                pose_count = ee_trajectory_path_.poses.size();
+                pose_count = recorded_trajectory_path_.poses.size();
             }
             response->success = true;
             response->message = "轨迹记录已停止，共 " + std::to_string(pose_count) + " 个位姿";
@@ -384,10 +379,10 @@ private:
             size_t old_count = 0;
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                old_count = ee_trajectory_path_.poses.size();
-                ee_trajectory_path_.poses.clear();
-                ee_trajectory_path_.header.stamp = this->now();
-                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                old_count = recorded_trajectory_path_.poses.size();
+                recorded_trajectory_path_.poses.clear();
+                recorded_trajectory_path_.header.stamp = this->now();
+                recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
             }
             response->success = true;
             response->message = "轨迹记录已停止并清空（已清除 " + std::to_string(old_count) + " 个点）";
@@ -397,9 +392,9 @@ private:
         {
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                ee_trajectory_path_.poses.clear();
-                ee_trajectory_path_.header.stamp = this->now();
-                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                recorded_trajectory_path_.poses.clear();
+                recorded_trajectory_path_.header.stamp = this->now();
+                recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
             }
             response->success = true;
             response->message = "轨迹已重置（清空）";
@@ -446,7 +441,7 @@ private:
                 size_t pose_count = 0;
                 {
                     std::lock_guard<std::mutex> lock(path_mutex_);
-                    pose_count = ee_trajectory_path_.poses.size();
+                    pose_count = recorded_trajectory_path_.poses.size();
                     
                     if (pose_count == 0)
                     {
@@ -462,7 +457,7 @@ private:
                     outfile << std::fixed << std::setprecision(6);
                     
                     // 写入每个位姿数据
-                    for (const auto& pose_stamped : ee_trajectory_path_.poses)
+                    for (const auto& pose_stamped : recorded_trajectory_path_.poses)
                     {
                         // 直接使用原始时间戳（秒）
                         double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
@@ -531,7 +526,7 @@ private:
             {
                 {
                     std::lock_guard<std::mutex> lock(path_mutex_);
-                    pose_count = ee_trajectory_path_.poses.size();
+                    pose_count = recorded_trajectory_path_.poses.size();
                     
                     if (pose_count == 0)
                     {
@@ -546,7 +541,7 @@ private:
                     outfile << "timestamp,x,y,z,roll,pitch,yaw\n";
                     outfile << std::fixed << std::setprecision(6);
                     
-                    for (const auto& pose_stamped : ee_trajectory_path_.poses)
+                    for (const auto& pose_stamped : recorded_trajectory_path_.poses)
                     {
                         double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
                         double x = pose_stamped.pose.position.x;
@@ -566,9 +561,9 @@ private:
                     }
                     
                     // 清空轨迹
-                    ee_trajectory_path_.poses.clear();
-                    ee_trajectory_path_.header.stamp = this->now();
-                    ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                    recorded_trajectory_path_.poses.clear();
+                    recorded_trajectory_path_.header.stamp = this->now();
+                    recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
                 }
                 
                 outfile.close();
@@ -591,16 +586,16 @@ private:
     /**
      * @brief 后台线程：定时采集末端当前位姿并发布轨迹
      */
-    void publishEndEffectorPose()
+    void publishRecordedTrajectoryPose()
     {
         rclcpp::Rate rate(50); // 50Hz
         while (keep_publishing_ && rclcpp::ok())
         {
             try
             {
-                // 获取末端坐标系相对于base_link的变换
+                // 获取轨迹记录坐标系相对于base_link的变换
                 geometry_msgs::msg::TransformStamped transform_stamped =
-                    tf_buffer_->lookupTransform("base_link", end_effector_frame_, tf2::TimePointZero, tf2::durationFromSec(0.1));
+                    tf_buffer_->lookupTransform("base_link", trajectory_record_frame_, tf2::TimePointZero, tf2::durationFromSec(0.1));
 
                 // 转换为PoseStamped
                 geometry_msgs::msg::PoseStamped current_pose_stamped;
@@ -618,9 +613,9 @@ private:
 
                     // 检查是否与上一个位姿相同（避免静止时重复添加）
                     bool should_add = true;
-                    if (!ee_trajectory_path_.poses.empty())
+                    if (!recorded_trajectory_path_.poses.empty())
                     {
-                        const auto &last_pose = ee_trajectory_path_.poses.back().pose;
+                        const auto &last_pose = recorded_trajectory_path_.poses.back().pose;
                         const auto &current_pose = current_pose_stamped.pose;
 
                         // 比较位置和姿态（使用小阈值判断是否"相同"）
@@ -640,20 +635,20 @@ private:
 
                     if (should_add)
                     {
-                        ee_trajectory_path_.poses.push_back(current_pose_stamped);
+                        recorded_trajectory_path_.poses.push_back(current_pose_stamped);
 
                         // 限制轨迹最多保留50000个位姿
-                        if (ee_trajectory_path_.poses.size() > 50000)
+                        if (recorded_trajectory_path_.poses.size() > 50000)
                         {
-                            ee_trajectory_path_.poses.erase(ee_trajectory_path_.poses.begin());
+                            recorded_trajectory_path_.poses.erase(recorded_trajectory_path_.poses.begin());
                         }
                     }
                 }
                 
                 // 发布累积轨迹（不修改时间戳）
-                ee_trajectory_path_.header.frame_id = "base_link";
-                ee_trajectory_path_.header.stamp = this->now();
-                ee_trajectory_publisher_->publish(ee_trajectory_path_);
+                recorded_trajectory_path_.header.frame_id = "base_link";
+                recorded_trajectory_path_.header.stamp = this->now();
+                recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
             }
             catch (const tf2::TransformException &ex)
             {

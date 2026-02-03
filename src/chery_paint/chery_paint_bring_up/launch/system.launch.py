@@ -68,6 +68,14 @@ def generate_launch_description():
     cx_default = camera_config.get("cx", 0.0)
     cy_default = camera_config.get("cy", 0.0)
     
+    # 加载轨迹记录配置
+    scene_trajectory_config = {}
+    if system_config:
+        scene_trajectory_config = system_config.get("/**", {}).get("ros__parameters", {}).get("scene_trajectory", {})
+    
+    trajectory_record_frame_default = scene_trajectory_config.get("trajectory_record_frame", "ee_link")
+    recording_rate_default = scene_trajectory_config.get("recording_rate", 50.0)
+    
     # 加载手眼标定结果
     handeye_config = load_yaml("chery_paint_bring_up", "config/handeye_result.yaml")
     
@@ -431,6 +439,18 @@ def generate_launch_description():
         executable="scene_trajectory_node",
         name="scene_trajectory_node",
         output="screen",
+        parameters=[{
+            "trajectory_record_frame": trajectory_record_frame_default,
+            "recording_rate": recording_rate_default,
+        }],
+    )
+
+    # 点云和轨迹持续发布节点
+    point_cloud_trajectory_pub_node = Node(
+        package="chery_paint_ros2",
+        executable="point_cloud_trajectory_pub_node",
+        name="point_cloud_trajectory_publisher",
+        output="screen",
     )
 
     # 延迟启动控制器spawners（给control_node足够的初始化时间）
@@ -494,6 +514,8 @@ def generate_launch_description():
         # 相机相关（立即启动）
         camera_node,                            # 0s: 立即启动相机
         camera_tf_node,                         # 0s: 立即发布手眼标定TF
+        # 点云和轨迹发布节点（立即启动）
+        point_cloud_trajectory_pub_node,        # 0s: 立即启动，等待服务调用
         # 控制器（延迟启动，等待control_node就绪）
         delayed_joint_state_broadcaster,        # 12s: 等待control_node初始化（增加到12秒）
         delayed_joint_trajectory_controller,    # 17s: 等待broadcaster就绪
