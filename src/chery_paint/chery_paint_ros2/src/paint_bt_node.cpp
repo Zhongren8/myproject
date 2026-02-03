@@ -269,6 +269,12 @@ private:
         declare_parameter("trajectory_file_path",
                           "/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians.csv");
 
+        // ========== NICP 点云配准配置 ==========
+        declare_parameter("nicp.template_cloud", "/home/xuhongwei/AUBO_i10/src/NICP/data/glass_1.csv");
+        declare_parameter("nicp.template_trajectory", "/home/xuhongwei/AUBO_i10/src/NICP/data/trajectory_rad.csv");
+        declare_parameter("nicp.max_iterations", 100);
+        declare_parameter("nicp.normal_weight", 0.5);
+
         // ========== 行为树配置 ==========
         // 空字符串表示使用安装目录
         declare_parameter("bt_xml_dir", "");

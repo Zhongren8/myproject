@@ -747,6 +747,64 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
 → 其他    → ✗ 用户取消保存（输入: 'n'）
 ```
 
+### 7. CalculatePaintTrajectory
+
+**功能**: 基于NICP点云配准算法计算喷漆轨迹（调用NICP可执行文件）
+
+**参数**:
+- `left_point_cloud` (input): 左侧相机采集的点云
+- `right_point_cloud` (input): 右侧相机采集的点云  
+- `waypoints` (output): 计算出的喷漆轨迹点数组
+- `timeout` (double): 计算超时时间（秒），默认 30.0
+
+**实现**: `src/behaviors/calculate_paint_trajectory.cpp`
+
+**工作原理**:
+1. **合并点云**: 将左右两个点云合并为实际工件点云
+2. **NICP配准**: 调用NICP算法将模板点云配准到实际点云，得到变换矩阵
+3. **轨迹转换**: 使用变换矩阵将基准轨迹转换为实际喷漆轨迹
+4. **输出结果**: 转换后的轨迹点数组（geometry_msgs::Pose[]）
+
+**关键特性**:
+- ✅ **调用原始算法**: 直接调用NICP编译好的可执行文件，保证算法原始性
+- ✅ **自动清理**: 计算完成后自动删除所有中间文件
+- ✅ **ROS参数化**: 模板点云和轨迹文件路径可在配置文件中修改
+- ✅ **异步执行**: 后台计算，不阻塞行为树主线程
+
+**配置参数** (在 `task_config.yaml` 中):
+```yaml
+nicp:
+  template_cloud: "/path/to/glass_1.csv"           # 模板点云文件
+  template_trajectory: "/path/to/trajectory_rad.csv"  # 基准轨迹文件
+  max_iterations: 100      # NICP最大迭代次数
+  normal_weight: 0.5       # 法向量权重 (0-1)
+```
+
+**使用示例**:
+```xml
+<!-- 采集左侧点云 -->
+<MoveToNamedPose pose_name="point_cloud_capture_left"/>
+<CapturePointCloud point_cloud="{left_point_cloud}"/>
+
+<!-- 采集右侧点云 -->
+<MoveToNamedPose pose_name="point_cloud_capture_right"/>
+<CapturePointCloud point_cloud="{right_point_cloud}"/>
+
+<!-- 计算喷漆轨迹（30秒超时） -->
+<CalculatePaintTrajectory 
+    left_point_cloud="{left_point_cloud}"
+    right_point_cloud="{right_point_cloud}"
+    waypoints="{paint_waypoints}"
+    timeout="30.0"/>
+
+<!-- 执行计算出的轨迹 -->
+<ExecutePaintTrajectory waypoints="{paint_waypoints}" cartesian_speed="0.05"/>
+```
+
+**依赖项**:
+- NICP包必须已编译: `/home/xuhongwei/AUBO_i10/src/NICP/build/nicp`
+- 模板点云和轨迹文件必须存在
+
 **间断记录**（多段拼接）：
 ```xml
 <!-- 第一段：清空并开始 -->
@@ -813,6 +871,13 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
   ros__parameters:
     # 轨迹配置
     trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
+
+    # ========== NICP 点云配准配置 ==========
+    nicp:
+      template_cloud: "/home/xuhongwei/AUBO_i10/src/NICP/data/glass_1.csv"
+      template_trajectory: "/home/xuhongwei/AUBO_i10/src/NICP/data/trajectory_rad.csv"
+      max_iterations: 100      # NICP最大迭代次数
+      normal_weight: 0.5       # 法向量权重 (0-1)
     
     # 轨迹名称到文件的映射
     trajectory_files:
@@ -844,6 +909,49 @@ ros2 service call /paint_bt_node/send_command chery_paint_msg/srv/SendCommand \
         tree_file: "tasks/test_task.xml"
         loop: false
 ```
+
+### tcp_to_gripper.yaml
+
+位置: `chery_paint_bring_up/config/tcp_to_gripper.yaml`
+
+**功能**: TCP（法兰）到夹爪坐标系的标定数据和偏移量配置
+
+```yaml
+tcp_to_gripper:
+  # 坐标系定义
+  frames:
+    tcp_frame: "wrist3_Link"        # 机器人法兰坐标系
+    gripper_frame: "gripper_top"    # 夹爪坐标系
+  
+  # 标定数据（固定值，由标定程序生成）
+  transform:
+    translation:
+      x: 0.0
+      y: 0.05118   # 51.18mm
+      z: 0.19158   # 191.58mm
+    rotation:
+      x: 0.0
+      y: 0.0
+      z: 0.0
+      w: 1.0
+  
+  # 工具偏移量（可调整，用于微调抓取点）
+  tool_offset:
+    x: 0.0
+    y: 0.0
+    z: -0.05  # -50mm 向下偏移
+```
+
+**说明**:
+- **transform**: 标定数据，由标定程序测量得到，**不要手动修改**
+- **tool_offset**: 在标定数据基础上的额外偏移，用于微调抓取点位置
+- **最终TF**: `发布位置 = transform.translation + tool_offset`
+- **示例**: 标定z=0.19158m，偏移z=-0.05m，最终发布z=0.14158m
+
+**使用场景**:
+- 更换不同高度的夹爪工具
+- 调整抓取点位置而不需要重新标定
+- 快速测试不同工具偏移效果
 
 ---
 

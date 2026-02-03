@@ -381,21 +381,31 @@ def generate_launch_description():
         condition=launch.conditions.IfCondition(enable_camera),
     )
     
-    # TF 静态变换：法兰坐标系到夹爪坐标系（使用TCP标定结果）
+    # TF 静态变换：法兰坐标系到夹爪坐标系（使用TCP标定结果 + 工具偏移量）
     # TCP Offset: 夹爪相对于机器人法兰的变换
     gripper_translation = gripper_transform.get("translation", {"x": 0, "y": 0, "z": 0})
     gripper_rotation = gripper_transform.get("rotation", {"x": 0, "y": 0, "z": 0, "w": 1})
+    
+    # 获取工具偏移量（在标定数据基础上的额外偏移）
+    tool_offset = {}
+    if tcp_gripper_config:
+        tool_offset = tcp_gripper_config.get("tcp_to_gripper", {}).get("tool_offset", {"x": 0, "y": 0, "z": 0})
+    
+    # 计算最终位置 = 标定位置 + 工具偏移量
+    final_x = gripper_translation.get("x", 0) + tool_offset.get("x", 0)
+    final_y = gripper_translation.get("y", 0) + tool_offset.get("y", 0)
+    final_z = gripper_translation.get("z", 0) + tool_offset.get("z", 0)
     
     gripper_tf_node = Node(
         package="tf2_ros",
         executable="static_transform_publisher",
         name="tcp_to_gripper_tf",
         arguments=[
-            # 位置 (x, y, z)
-            str(gripper_translation.get("x", 0)),
-            str(gripper_translation.get("y", 0)),
-            str(gripper_translation.get("z", 0)),
-            # 旋转四元数 (qx, qy, qz, qw)
+            # 位置 (x, y, z) = 标定数据 + 工具偏移量
+            str(final_x),
+            str(final_y),
+            str(final_z),
+            # 旋转四元数 (qx, qy, qz, qw) - 使用标定数据的旋转
             str(gripper_rotation.get("x", 0)),
             str(gripper_rotation.get("y", 0)),
             str(gripper_rotation.get("z", 0)),

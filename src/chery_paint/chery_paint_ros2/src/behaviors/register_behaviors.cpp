@@ -38,6 +38,13 @@ void registerBehaviorsWithNode(BT::BehaviorTreeFactory &factory, rclcpp::Node::S
             return std::make_unique<chery_paint::GetPaintTrajectory>(name, config, node);
         });
     
+    // 注册 CalculatePaintTrajectory（需要 node 参数，调用NICP可执行文件）
+    factory.registerBuilder<chery_paint::CalculatePaintTrajectory>(
+        "CalculatePaintTrajectory",
+        [node](const std::string &name, const BT::NodeConfig &config) {
+            return std::make_unique<chery_paint::CalculatePaintTrajectory>(name, config, node);
+        });
+    
     // 注册 ToggleTrajectoryRecording（需要 node 参数）
     factory.registerBuilder<chery_paint::ToggleTrajectoryRecording>(
         "ToggleTrajectoryRecording",

@@ -107,6 +107,54 @@ private:
     std::shared_future<chery_paint_msg::srv::GetPaintTrajectory::Response::SharedPtr> future_result_;
 };
 
+// ============================================================================
+// 行为: 计算喷漆轨迹（基于点云配准）
+// ============================================================================
+
+/**
+ * @brief 根据点云数据计算喷漆轨迹的行为
+ *
+ * 使用 NICP 算法对左右点云进行配准，计算变换矩阵，
+ * 然后将基准轨迹转换到当前工件坐标系，输出机械臂执行的轨迹点。
+ *
+ * 输入端口:
+ *   - left_point_cloud: 左侧点云数据
+ *   - right_point_cloud: 右侧点云数据
+ *   - timeout: 计算超时时间（秒），默认30.0
+ *
+ * 输出端口:
+ *   - waypoints: 计算出的轨迹点数组
+ */
+class CalculatePaintTrajectory : public BT::StatefulActionNode
+{
+public:
+    CalculatePaintTrajectory(const std::string &name, 
+                             const BT::NodeConfig &config,
+                             rclcpp::Node::SharedPtr node);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus onStart() override;
+    BT::NodeStatus onRunning() override;
+    void onHalted() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    double timeout_;
+    std::chrono::steady_clock::time_point start_time_;
+    
+    // 异步计算
+    std::future<bool> compute_future_;
+    std::vector<geometry_msgs::msg::Pose> computed_waypoints_;
+    bool computation_started_;
+    
+    // 核心计算函数
+    bool computeTrajectoryFromPointClouds(
+        const sensor_msgs::msg::PointCloud2::SharedPtr& left_cloud,
+        const sensor_msgs::msg::PointCloud2::SharedPtr& right_cloud,
+        std::vector<geometry_msgs::msg::Pose>& waypoints);
+};
+
 }  // namespace chery_paint
 
 // ============================================================================

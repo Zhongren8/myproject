@@ -24,6 +24,13 @@
 
     trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
 
+    # ========== NICP 点云配准配置 ==========
+    nicp:
+      template_cloud: "/home/xuhongwei/AUBO_i10/src/NICP/data/glass_1.csv"        # 模板点云文件
+      template_trajectory: "/home/xuhongwei/AUBO_i10/src/NICP/data/trajectory_rad.csv"  # 基准轨迹文件
+      max_iterations: 100      # NICP最大迭代次数
+      normal_weight: 0.5       # 法向量权重 (0-1)
+
     # ========== 行为树配置 ==========
     # 留空则使用安装目录（需要编译）
     # 设置为源码目录可实现修改后立即生效（开发模式）

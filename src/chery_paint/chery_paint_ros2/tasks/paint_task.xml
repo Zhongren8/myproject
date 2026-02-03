@@ -1,40 +1,81 @@
 <?xml version="1.0"?>
 <!--
-  paint_task.xml - 喷漆任务行为树（不带轨迹记录）
+  paint_task.xml - 喷漆任务行为树
   
-  流程：
-  1. 移动到预喷漆位姿
-  2. 等待1秒
-  3. 通过服务获取轨迹数据
-  4. 执行喷漆轨迹
-  5. 等待1秒
+  任务流程：
+  1. 移动到左侧拍照位姿，采集左侧点云
+  2. 移动到右侧拍照位姿，采集右侧点云
+  3. 移动到预喷漆位姿
+  4. 根据点云数据计算喷漆轨迹
+  5. 执行喷漆轨迹
   6. 返回Home位姿
 -->
 <root BTCPP_format="4">
     <BehaviorTree ID="PaintTask">
-        <Sequence>
-            <!-- 1. 移动到预喷漆位姿 -->
-            <MoveToNamedPose pose_name="pre_paint" velocity_scale="0.1" acceleration_scale="0.1"/>
+        <Sequence name="paint_sequence">
             
-            <!-- 2. 等待稳定 -->
-            <WaitSeconds delay_seconds="1.0"/>
+            <!-- 步骤1: 移动到左侧拍照位姿 -->
+            <MoveToNamedPose 
+                name="move_to_left_capture_pose"
+                pose_name="point_cloud_capture_left"
+                velocity_scale="0.3"
+                acceleration_scale="0.3"/>
             
-            <!-- 3. 通过服务获取轨迹（输出到黑板的 paint_waypoints） -->
-            <GetPaintTrajectory 
-                trajectory_name="trajectory_radians_plus30cm" 
-                timeout="10.0"
-                waypoints="{paint_waypoints}"/>
+            <!-- 步骤2: 等待机械臂稳定 -->
+            <WaitSeconds 
+                name="wait_left_stable"
+                delay_seconds="0.5"/>
             
-            <!-- 4. 执行喷漆轨迹（从黑板获取轨迹点） -->
+            <!-- 步骤3: 获取左侧点云数据 -->
+            <CapturePointCloud 
+                name="capture_left_point_cloud"
+                point_cloud="{left_point_cloud}"/>
+            
+            <!-- 步骤4: 移动到右侧拍照位姿 -->
+            <MoveToNamedPose 
+                name="move_to_right_capture_pose"
+                pose_name="point_cloud_capture_right"
+                velocity_scale="0.3"
+                acceleration_scale="0.3"/>
+            
+            <!-- 步骤5: 等待机械臂稳定 -->
+            <WaitSeconds 
+                name="wait_right_stable"
+                delay_seconds="0.5"/>
+            
+            <!-- 步骤6: 获取右侧点云数据 -->
+            <CapturePointCloud 
+                name="capture_right_point_cloud"
+                point_cloud="{right_point_cloud}"/>
+            
+            <!-- 步骤7: 移动到预喷漆位姿 -->
+            <MoveToNamedPose 
+                name="move_to_pre_paint"
+                pose_name="pre_paint"
+                velocity_scale="0.1"
+                acceleration_scale="0.1"/>
+            
+            <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
+            <CalculatePaintTrajectory 
+                name="calculate_paint_trajectory"
+                left_point_cloud="{left_point_cloud}"
+                right_point_cloud="{right_point_cloud}"
+                waypoints="{paint_waypoints}"
+                timeout="10.0"/>
+            
+            <!-- 步骤9: 执行喷漆轨迹 -->
             <ExecutePaintTrajectory 
+                name="execute_paint_trajectory"
                 waypoints="{paint_waypoints}"
                 cartesian_speed="0.05"/>
             
-            <!-- 5. 等待稳定 -->
-            <WaitSeconds delay_seconds="1.0"/>
+            <!-- 步骤10: 返回Home位姿 -->
+            <MoveToNamedPose 
+                name="move_to_home"
+                pose_name="home"
+                velocity_scale="0.1"
+                acceleration_scale="0.1"/>
             
-            <!-- 6. 返回Home位姿 -->
-            <MoveToNamedPose pose_name="home" velocity_scale="0.1" acceleration_scale="0.1"/>
         </Sequence>
     </BehaviorTree>
 </root>

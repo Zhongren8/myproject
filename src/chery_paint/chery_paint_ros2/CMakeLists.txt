@@ -47,6 +47,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/move_to_named_pose.cpp
   src/behaviors/execute_paint_trajectory.cpp
   src/behaviors/get_paint_trajectory.cpp
+  src/behaviors/calculate_paint_trajectory.cpp
   src/behaviors/toggle_trajectory_recording.cpp
   src/behaviors/wait_seconds.cpp
   src/behaviors/capture_point_cloud.cpp
