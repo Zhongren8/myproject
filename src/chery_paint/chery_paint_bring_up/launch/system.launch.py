@@ -82,6 +82,20 @@ def generate_launch_description():
         camera_frame = frames.get("camera_frame", "mechmind_camera")
         ee_frame = frames.get("end_effector_frame", "ee_link")
     
+    # 加载TCP到夹爪标定结果
+    tcp_gripper_config = load_yaml("chery_paint_bring_up", "config/tcp_to_gripper.yaml")
+    
+    # 获取TCP到夹爪标定参数
+    gripper_transform = {}
+    tcp_frame = "wrist3_Link"
+    gripper_frame = "gripper_top"
+    if tcp_gripper_config:
+        tcp_calib = tcp_gripper_config.get("tcp_to_gripper", {})
+        gripper_transform = tcp_calib.get("transform", {})
+        gripper_frames = tcp_calib.get("frames", {})
+        tcp_frame = gripper_frames.get("tcp_frame", "wrist3_Link")
+        gripper_frame = gripper_frames.get("gripper_frame", "gripper_top")
+    
     # 声明启动参数
     declared_arguments = []
 
@@ -366,6 +380,31 @@ def generate_launch_description():
         ],
         condition=launch.conditions.IfCondition(enable_camera),
     )
+    
+    # TF 静态变换：法兰坐标系到夹爪坐标系（使用TCP标定结果）
+    # TCP Offset: 夹爪相对于机器人法兰的变换
+    gripper_translation = gripper_transform.get("translation", {"x": 0, "y": 0, "z": 0})
+    gripper_rotation = gripper_transform.get("rotation", {"x": 0, "y": 0, "z": 0, "w": 1})
+    
+    gripper_tf_node = Node(
+        package="tf2_ros",
+        executable="static_transform_publisher",
+        name="tcp_to_gripper_tf",
+        arguments=[
+            # 位置 (x, y, z)
+            str(gripper_translation.get("x", 0)),
+            str(gripper_translation.get("y", 0)),
+            str(gripper_translation.get("z", 0)),
+            # 旋转四元数 (qx, qy, qz, qw)
+            str(gripper_rotation.get("x", 0)),
+            str(gripper_rotation.get("y", 0)),
+            str(gripper_rotation.get("z", 0)),
+            str(gripper_rotation.get("w", 1)),
+            # 父坐标系（法兰）-> 子坐标系（夹爪）
+            tcp_frame,
+            gripper_frame
+        ],
+    )
 
     # Static TF
     static_tf_node = Node(
@@ -440,6 +479,8 @@ def generate_launch_description():
         control_node,                           # 0s: 立即启动
         robot_state_pub_node,                   # 0s: 立即启动
         static_tf_node,                         # 0s: 立即启动
+        # TF相关（立即启动）
+        gripper_tf_node,                        # 0s: 立即发布TCP到夹爪TF
         # 相机相关（立即启动）
         camera_node,                            # 0s: 立即启动相机
         camera_tf_node,                         # 0s: 立即发布手眼标定TF
