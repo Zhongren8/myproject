@@ -56,4 +56,11 @@ void registerBehaviorsWithNode(BT::BehaviorTreeFactory &factory, rclcpp::Node::S
         [node](const std::string &name, const BT::NodeConfig &config) {
             return std::make_unique<chery_paint::ToggleTrajectoryRecording>(name, config, node);
         });
+    
+    // 注册 ReadPaintTrajectoryFromFile（需要 node 参数）
+    factory.registerBuilder<ReadPaintTrajectoryFromFile>(
+        "ReadPaintTrajectoryFromFile",
+        [node](const std::string &name, const BT::NodeConfig &config) {
+            return std::make_unique<ReadPaintTrajectoryFromFile>(name, config, node);
+        });
 }

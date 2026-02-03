@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <root BTCPP_format="4">
-    <BehaviorTree ID="Paint">
-        <Sequence name="paint_sequence">
+    <BehaviorTree ID="PaintTest">
+        <Sequence name="paint_test_sequence">
 
             <!-- 步骤1: 移动到预喷漆位姿 -->
             <MoveToNamedPose 
@@ -11,7 +11,7 @@
                 acceleration_scale="0.05"/>
             
             <!-- 步骤2: 根据本地文件获取喷漆轨迹 -->
-            <ReadPaintTrajectoryfromFile 
+            <ReadPaintTrajectoryFromFile 
                 waypoints="{paint_waypoints}"/>
 
             <ToggleTrajectoryRecording command="start_with_reset"       

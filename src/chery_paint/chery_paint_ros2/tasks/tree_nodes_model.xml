@@ -26,6 +26,10 @@
             <input_port name="velocity_scale" type="double" default="0.100000">速度缩放因子</input_port>
             <input_port name="pose_name" type="std::string">目标位姿名称</input_port>
         </Action>
+        <Action ID="ReadPaintTrajectoryFromFile">
+            <output_port name="waypoints" type="std::vector&lt;geometry_msgs::msg::Pose_&lt;std::allocator&lt;void&gt; &gt;, std::allocator&lt;geometry_msgs::msg::Pose_&lt;std::allocator&lt;void&gt; &gt; &gt; &gt;">读取的轨迹点数组</output_port>
+            <input_port name="file_path" type="std::string" default="/home/xuhongwei/AUBO_i10/temp/last_trajectory.yaml">轨迹文件路径</input_port>
+        </Action>
         <Decorator ID="Retry">
             <input_port name="num_attempts" type="int">Execute again a failing child up to N times. Use -1 to create an infinite loop.</input_port>
         </Decorator>

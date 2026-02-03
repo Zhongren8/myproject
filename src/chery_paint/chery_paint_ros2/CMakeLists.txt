@@ -54,6 +54,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/capture_point_cloud.cpp
   src/behaviors/capture_color_image.cpp
   src/behaviors/save_point_cloud.cpp
+  src/behaviors/read_trajectory_from_file.cpp
   src/behaviors/register_behaviors.cpp
   src/moveit_interface.cpp
 )

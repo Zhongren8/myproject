@@ -360,7 +360,42 @@ private:
 };
 
 // ============================================================================
-// 行为6: 保存点云到本地文件
+// 行为7: 从文件读取轨迹
+// ============================================================================
+
+/**
+ * @brief 从YAML文件读取喷漆轨迹
+ * 
+ * 读取保存的轨迹文件（由CalculatePaintTrajectory保存），
+ * 避免重复拍照和计算，加快测试迭代。
+ * 
+ * 输入端口:
+ *   - file_path: 轨迹文件路径，默认 "/home/xuhongwei/AUBO_i10/temp/last_trajectory.yaml"
+ * 
+ * 输出端口:
+ *   - waypoints: 读取的轨迹点数组
+ */
+class ReadPaintTrajectoryFromFile : public BT::SyncActionNode
+{
+public:
+    ReadPaintTrajectoryFromFile(const std::string &name, 
+                                 const BT::NodeConfig &config,
+                                 rclcpp::Node::SharedPtr node);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus tick() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    
+    bool readTrajectoryFromYAML(
+        const std::string& file_path,
+        std::vector<geometry_msgs::msg::Pose>& waypoints);
+};
+
+// ============================================================================
+// 行为8: 保存点云到本地文件
 // ============================================================================
 
 /**

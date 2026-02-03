@@ -13,6 +13,7 @@
  *     - command: "paint_loop"               = 循环执行喷漆任务
  *     - command: "reset"                    = 复位到Home位姿
  *     - command: "test"                     = 执行位姿测试任务
+ *     - command: "paint_test"               = 执行测试任务(从文件读取轨迹)
  *     - command: "capture_point_cloud"      = 执行单次点云采集
  *     - command: "capture_point_cloud -l"   = 循环执行点云采集
  *     - command: "stop"                     = 停止当前任务
@@ -162,6 +163,13 @@ public:
             "ToggleTrajectoryRecording",
             [shared_this](const std::string &name, const BT::NodeConfig &config) {
                 return std::make_unique<chery_paint::ToggleTrajectoryRecording>(name, config, shared_this);
+            });
+
+        // 注册 ReadPaintTrajectoryFromFile
+        factory_.registerBuilder<ReadPaintTrajectoryFromFile>(
+            "ReadPaintTrajectoryFromFile",
+            [shared_this](const std::string &name, const BT::NodeConfig &config) {
+                return std::make_unique<ReadPaintTrajectoryFromFile>(name, config, shared_this);
             });
 
         // 设置黑板变量
@@ -325,6 +333,7 @@ private:
             {"PaintWithRecording", "paint_with_recording.xml"},
             {"Reset", "reset.xml"},
             {"Test", "test.xml"},
+            {"PaintTest", "paint_test.xml"},
             {"PointCloudCapture", "point_cloud_capture.xml"}};
 
         for (const auto &[tree_id, filename] : behavior_trees)
@@ -448,6 +457,11 @@ private:
             tree_name = "Test";
             loop_mode_ = false;
         }
+        else if (cmd == "paint_test")
+        {
+            tree_name = "PaintTest";
+            loop_mode_ = false;
+        }
         else if (cmd == "capture_point_cloud" || cmd.find("capture_point_cloud") == 0)
         {
             tree_name = "PointCloudCapture";
@@ -464,7 +478,7 @@ private:
         {
             response->success = false;
             response->message = "不支持的命令: " + cmd + 
-                "\n支持的命令: paint, paint_with_recording, paint_loop, reset, test, " +
+                "\n支持的命令: paint, paint_with_recording, paint_loop, reset, test, paint_test, " +
                 "capture_point_cloud, capture_point_cloud -l, stop";
             RCLCPP_ERROR(get_logger(), "不支持的命令: '%s'", cmd.c_str());
             return;
