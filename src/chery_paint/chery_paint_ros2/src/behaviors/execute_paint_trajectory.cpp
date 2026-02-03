@@ -4,9 +4,15 @@
  * 
  * 从黑板获取轨迹点（通过 GetPaintTrajectory 行为获取），
  * 规划笛卡尔路径并执行，支持速度调制（转弯减速）。
+ * 
+ * 注意：轨迹点是针对 gripper_top 坐标系的，但 MoveIt 使用 wrist3_Link，
+ * 因此需要通过 TF 转换将目标点转换到 wrist3_Link 坐标系。
  */
 
 #include "chery_paint_ros2/behaviors.hpp"
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 
 ExecutePaintTrajectory::ExecutePaintTrajectory(const std::string &name, const BT::NodeConfig &config)
     : BT::StatefulActionNode(name, config), execution_started_(false)
@@ -32,7 +38,11 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         throw BT::RuntimeError("ExecutePaintTrajectory: 黑板中缺少 moveit_interface 或 node");
     }
 
-    // 从黑板获取轨迹点
+    // 从黑板获取配置的末端执行器坐标系
+    std::string end_effector_frame = config().blackboard->get<std::string>("end_effector_frame");
+    RCLCPP_INFO(node->get_logger(), "[%s] 使用末端执行器坐标系: %s", name().c_str(), end_effector_frame.c_str());
+
+    // 从黑板获取轨迹点（针对 end_effector_frame 坐标系）
     auto waypoints_input = getInput<std::vector<geometry_msgs::msg::Pose>>("waypoints");
     if (!waypoints_input || waypoints_input.value().empty())
     {
@@ -40,9 +50,51 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         return BT::NodeStatus::FAILURE;
     }
     
-    waypoints_ = waypoints_input.value();
-    RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点", 
-                name().c_str(), waypoints_.size());
+    auto target_waypoints = waypoints_input.value();
+    RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点（%s 坐标系）", 
+                name().c_str(), target_waypoints.size(), end_effector_frame.c_str());
+
+    // 获取从 end_effector_frame 到 wrist3_Link 的静态变换
+    tf2_ros::Buffer tf_buffer(node->get_clock());
+    tf2_ros::TransformListener tf_listener(tf_buffer);
+    
+    geometry_msgs::msg::TransformStamped target_to_wrist;
+    try {
+        // 等待 TF 变换可用
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        target_to_wrist = tf_buffer.lookupTransform(
+            "wrist3_Link", end_effector_frame, 
+            tf2::TimePointZero, 
+            tf2::durationFromSec(1.0));
+        
+        RCLCPP_INFO(node->get_logger(), "[%s] 获取到 %s -> wrist3_Link 变换: [%.3f, %.3f, %.3f]",
+                   name().c_str(),
+                   end_effector_frame.c_str(),
+                   target_to_wrist.transform.translation.x,
+                   target_to_wrist.transform.translation.y,
+                   target_to_wrist.transform.translation.z);
+    }
+    catch (const tf2::TransformException& ex) {
+        RCLCPP_ERROR(node->get_logger(), "[%s] 无法获取 TF 变换: %s", name().c_str(), ex.what());
+        return BT::NodeStatus::FAILURE;
+    }
+
+    // 将轨迹点从 end_effector_frame 坐标系转换到 wrist3_Link 坐标系
+    waypoints_.clear();
+    waypoints_.reserve(target_waypoints.size());
+    
+    for (const auto& target_pose : target_waypoints) {
+        geometry_msgs::msg::PoseStamped target_pose_stamped;
+        target_pose_stamped.header.frame_id = end_effector_frame;
+        target_pose_stamped.pose = target_pose;
+        
+        geometry_msgs::msg::PoseStamped wrist_pose_stamped;
+        tf2::doTransform(target_pose_stamped, wrist_pose_stamped, target_to_wrist);
+        
+        waypoints_.push_back(wrist_pose_stamped.pose);
+    }
+    
+    RCLCPP_INFO(node->get_logger(), "[%s] 已将轨迹从 %s 转换到 wrist3_Link 坐标系", name().c_str(), end_effector_frame.c_str());
 
     // 获取速度参数
     double cartesian_speed = getInput<double>("cartesian_speed").value_or(0.05);

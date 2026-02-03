@@ -150,6 +150,13 @@ public:
                 return std::make_unique<chery_paint::GetPaintTrajectory>(name, config, shared_this);
             });
 
+        // 注册 CalculatePaintTrajectory
+        factory_.registerBuilder<chery_paint::CalculatePaintTrajectory>(
+            "CalculatePaintTrajectory",
+            [shared_this](const std::string &name, const BT::NodeConfig &config) {
+                return std::make_unique<chery_paint::CalculatePaintTrajectory>(name, config, shared_this);
+            });
+
         // 注册 ToggleTrajectoryRecording
         factory_.registerBuilder<chery_paint::ToggleTrajectoryRecording>(
             "ToggleTrajectoryRecording",
@@ -161,6 +168,11 @@ public:
         blackboard_ = BT::Blackboard::create();
         blackboard_->set("moveit_interface", moveit_interface_);
         blackboard_->set("node", shared_this);
+        
+        // 从配置读取末端执行器坐标系
+        std::string end_effector_frame = get_parameter("moveit.end_effector_frame").as_string();
+        blackboard_->set("end_effector_frame", end_effector_frame);
+        RCLCPP_INFO(get_logger(), "笛卡尔运动末端坐标系: %s", end_effector_frame.c_str());
 
         RCLCPP_INFO(get_logger(), "✓ MoveIt2 接口初始化完成");
 
@@ -248,8 +260,8 @@ private:
     {
         // ========== MoveIt2 配置 ==========
         declare_parameter("moveit.group_name", "manipulator");
-        declare_parameter("moveit.base_link_name", "base_link");
-        declare_parameter("moveit.end_effector_name", "wrist3_Link");
+        declare_parameter("moveit.base_link_frame", "base_link");
+        declare_parameter("moveit.end_effector_frame", "wrist3_Link");
         declare_parameter("moveit.joint_names", std::vector<std::string>{
                                                     "shoulder_joint", "upperArm_joint", "foreArm_joint",
                                                     "wrist1_joint", "wrist2_joint", "wrist3_joint"});
@@ -309,11 +321,11 @@ private:
     {
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
-            {"PaintTask", "paint_task.xml"},
+            {"Paint", "paint.xml"},
             {"PaintWithRecording", "paint_with_recording.xml"},
-            {"ResetTask", "reset_task.xml"},
-            {"TestTask", "test_task.xml"},
-            {"PointCloudCaptureTask", "point_cloud_capture.xml"}};
+            {"Reset", "reset.xml"},
+            {"Test", "test.xml"},
+            {"PointCloudCapture", "point_cloud_capture.xml"}};
 
         for (const auto &[tree_id, filename] : behavior_trees)
         {
@@ -413,7 +425,7 @@ private:
         
         if (cmd == "paint")
         {
-            tree_name = "PaintTask";
+            tree_name = "Paint";
             loop_mode_ = false;
         }
         else if (cmd == "paint_with_recording")
@@ -423,22 +435,22 @@ private:
         }
         else if (cmd == "paint_loop")
         {
-            tree_name = "PaintTask";
+            tree_name = "Paint";
             loop_mode_ = true;
         }
         else if (cmd == "reset")
         {
-            tree_name = "ResetTask";
+            tree_name = "Reset";
             loop_mode_ = false;
         }
         else if (cmd == "test")
         {
-            tree_name = "TestTask";
+            tree_name = "Test";
             loop_mode_ = false;
         }
         else if (cmd == "capture_point_cloud" || cmd.find("capture_point_cloud") == 0)
         {
-            tree_name = "PointCloudCaptureTask";
+            tree_name = "PointCloudCapture";
             loop_mode_ = false;
             
             // 解析参数: -l (loop)

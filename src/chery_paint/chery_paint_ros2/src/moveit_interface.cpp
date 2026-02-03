@@ -163,10 +163,14 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     std::vector<double> cumulative_dist;
     cumulative_dist.push_back(0.0);
 
+    // 获取当前设置的末端执行器链接
+    std::string end_effector_link = move_group_->getEndEffectorLink();
+    RCLCPP_DEBUG(node_->get_logger(), "使用末端执行器: %s 计算速度", end_effector_link.c_str());
+
     for (size_t i = 1; i < rt.getWayPointCount(); i++)
     {
-        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform("wrist3_Link");
-        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform("wrist3_Link");
+        const Eigen::Isometry3d &prev_pose = rt.getWayPoint(i - 1).getGlobalLinkTransform(end_effector_link);
+        const Eigen::Isometry3d &curr_pose = rt.getWayPoint(i).getGlobalLinkTransform(end_effector_link);
 
         double pos_dist = (curr_pose.translation() - prev_pose.translation()).norm();
 

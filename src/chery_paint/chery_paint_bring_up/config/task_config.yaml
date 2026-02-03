@@ -6,8 +6,8 @@
     # ========== MoveIt2 配置 ==========
     moveit:
       group_name: "aubo_i10"
-      base_link_name: "base_link"
-      end_effector_name: "wrist3_Link"
+      base_link_frame: "base_link"
+      end_effector_frame: "gripper_top"
       joint_names: ["shoulder_joint", "upperArm_joint", "foreArm_joint", "wrist1_joint", "wrist2_joint", "wrist3_joint"]
       planner_id: "RRTConnectkConfigDefault"
       max_velocity: 1.0

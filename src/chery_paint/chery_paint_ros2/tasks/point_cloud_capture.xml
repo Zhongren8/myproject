@@ -11,7 +11,7 @@
     5. 将点云和彩色图像保存至本地（以日期时间命名文件夹）
     -->
     
-    <BehaviorTree ID="PointCloudCaptureTask">
+    <BehaviorTree ID="PointCloudCapture">
         <Sequence name="point_cloud_capture_sequence">
             
             <!-- 步骤1: 移动到左侧拍照位姿 -->

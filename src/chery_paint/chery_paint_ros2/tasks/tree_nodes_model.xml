@@ -1,5 +1,11 @@
 <root BTCPP_format="4">
     <TreeNodesModel>
+        <Action ID="CalculatePaintTrajectory">
+            <output_port name="waypoints" type="std::vector&lt;geometry_msgs::msg::Pose_&lt;std::allocator&lt;void&gt; &gt;, std::allocator&lt;geometry_msgs::msg::Pose_&lt;std::allocator&lt;void&gt; &gt; &gt; &gt;">计算出的轨迹点数组</output_port>
+            <input_port name="timeout" type="double" default="30.000000">计算超时时间（秒）</input_port>
+            <input_port name="right_point_cloud" type="std::shared_ptr&lt;sensor_msgs::msg::PointCloud2_&lt;std::allocator&lt;void&gt; &gt; &gt;">右侧点云数据</input_port>
+            <input_port name="left_point_cloud" type="std::shared_ptr&lt;sensor_msgs::msg::PointCloud2_&lt;std::allocator&lt;void&gt; &gt; &gt;">左侧点云数据</input_port>
+        </Action>
         <Action ID="CaptureColorImage">
             <output_port name="color_image" type="std::shared_ptr&lt;sensor_msgs::msg::Image_&lt;std::allocator&lt;void&gt; &gt; &gt;">获取到的彩色图像数据</output_port>
         </Action>

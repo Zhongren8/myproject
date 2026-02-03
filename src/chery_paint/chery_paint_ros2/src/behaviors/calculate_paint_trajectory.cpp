@@ -201,7 +201,16 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     const std::string nicp_dir = "/home/xuhongwei/AUBO_i10/src/NICP";
     const std::string nicp_exe = nicp_dir + "/build/nicp";
     const std::string transform_exe = nicp_dir + "/build/transform_trajectory";
-    const std::string temp_dir = "/tmp/chery_paint_trajectory";
+    const std::string temp_dir = "/home/xuhongwei/AUBO_i10/temp";
+    
+    // 创建时间戳子目录
+    auto now = std::chrono::system_clock::now();
+    auto time_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm = *std::localtime(&time_t);
+    char timestamp[32];
+    std::strftime(timestamp, sizeof(timestamp), "%Y%m%d_%H%M%S", &tm);
+    std::string session_dir = temp_dir + "/" + std::string(timestamp);
+    std::filesystem::create_directories(session_dir);
     
     // 检查可执行文件是否存在
     if (!std::filesystem::exists(nicp_exe)) {
@@ -221,61 +230,136 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // 创建临时目录
-    std::filesystem::create_directories(temp_dir);
+    std::filesystem::create_directories(session_dir);
     
-    const std::string actual_cloud_file = temp_dir + "/actual_cloud.txt";  // 合并后的实际点云
-    const std::string output_aligned = temp_dir + "/aligned_cloud.txt";
-    const std::string transformed_trajectory = temp_dir + "/trajectory_transformed.csv";
+    RCLCPP_INFO(node_->get_logger(), "  保存目录: %s", session_dir.c_str());
     
-    // ========== 步骤1: 合并左右点云为实际点云 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [1/4] 合并左右点云为实际点云...");
+    const std::string left_cloud_file = session_dir + "/left_cloud.txt";  // 保存左侧点云
+    const std::string right_cloud_file = session_dir + "/right_cloud.txt";  // 保存右侧点云
+    const std::string actual_cloud_file = session_dir + "/actual_cloud.txt";  // 合并后的实际点云
+    const std::string output_aligned = session_dir + "/aligned_cloud.txt";
+    const std::string transformed_trajectory = session_dir + "/trajectory_transformed.csv";
+    const std::string final_trajectory_file = session_dir + "/final_trajectory.csv";  // 最终轨迹
     
-    // 转换左点云
-    pcl::PointCloud<pcl::PointXYZ>::Ptr left_pcl(new pcl::PointCloud<pcl::PointXYZ>);
+    // ========== 步骤1: 保存左右点云并合并为实际点云 ==========
+    RCLCPP_INFO(node_->get_logger(), "  [1/5] 保存并合并左右点云...");
+    
+    // 转换左点云（包含RGB颜色）
+    pcl::PointCloud<pcl::PointXYZRGB>::Ptr left_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
     pcl::fromROSMsg(*left_cloud, *left_pcl);
     
-    // 转换右点云
-    pcl::PointCloud<pcl::PointXYZ>::Ptr right_pcl(new pcl::PointCloud<pcl::PointXYZ>);
+    // 转换右点云（包含RGB颜色）
+    pcl::PointCloud<pcl::PointXYZRGB>::Ptr right_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
     pcl::fromROSMsg(*right_cloud, *right_pcl);
     
     RCLCPP_INFO(node_->get_logger(), "    左点云: %zu 点, 右点云: %zu 点", 
                left_pcl->size(), right_pcl->size());
     
-    // 合并点云并保存为NICP格式
-    std::ofstream file(actual_cloud_file);
-    if (!file.is_open()) {
+    // 保存左点云（调试用，包含RGB）
+    std::ofstream left_file(left_cloud_file);
+    if (left_file.is_open()) {
+        for (const auto& point : left_pcl->points) {
+            if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z)) {
+                left_file << (point.x * 1000.0) << " " 
+                         << (point.y * 1000.0) << " " 
+                         << (point.z * 1000.0) << " "
+                         << (int)point.r << " "
+                         << (int)point.g << " "
+                         << (int)point.b << "\n";
+            }
+        }
+        left_file.close();
+        RCLCPP_INFO(node_->get_logger(), "    左点云已保存到: %s", left_cloud_file.c_str());
+    }
+    
+    // 保存右点云（调试用，包含RGB）
+    std::ofstream right_file(right_cloud_file);
+    if (right_file.is_open()) {
+        for (const auto& point : right_pcl->points) {
+            if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z)) {
+                right_file << (point.x * 1000.0) << " " 
+                         << (point.y * 1000.0) << " " 
+                         << (point.z * 1000.0) << " "
+                         << (int)point.r << " "
+                         << (int)point.g << " "
+                         << (int)point.b << "\n";
+            }
+        }
+        right_file.close();
+        RCLCPP_INFO(node_->get_logger(), "    右点云已保存到: %s", right_cloud_file.c_str());
+    }
+    
+    // 合并点云并保存（包含RGB颜色）
+    std::ofstream actual_file(actual_cloud_file);
+    if (!actual_file.is_open()) {
         RCLCPP_ERROR(node_->get_logger(), "无法创建文件: %s", actual_cloud_file.c_str());
         return false;
     }
     
     int valid_points = 0;
     
-    // 保存左点云
+    // 保存左点云（XYZ + RGB）
     for (const auto& point : left_pcl->points) {
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
             continue;
         }
-        // ROS点云单位是米，NICP使用毫米
-        file << (point.x * 1000.0) << " " 
-             << (point.y * 1000.0) << " " 
-             << (point.z * 1000.0) << "\n";
+        // 格式：x y z r g b（坐标单位：毫米，颜色：0-255）
+        actual_file << (point.x * 1000.0) << " " 
+                    << (point.y * 1000.0) << " " 
+                    << (point.z * 1000.0) << " "
+                    << (int)point.r << " "
+                    << (int)point.g << " "
+                    << (int)point.b << "\n";
         valid_points++;
     }
     
-    // 保存右点云
+    // 保存右点云（XYZ + RGB）
     for (const auto& point : right_pcl->points) {
         if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
             continue;
         }
-        file << (point.x * 1000.0) << " " 
-             << (point.y * 1000.0) << " " 
-             << (point.z * 1000.0) << "\n";
+        actual_file << (point.x * 1000.0) << " " 
+                    << (point.y * 1000.0) << " " 
+                    << (point.z * 1000.0) << " "
+                    << (int)point.r << " "
+                    << (int)point.g << " "
+                    << (int)point.b << "\n";
         valid_points++;
     }
     
-    file.close();
-    RCLCPP_INFO(node_->get_logger(), "    合并后共 %d 个有效点，已保存到 %s", 
+    actual_file.close();
+    RCLCPP_INFO(node_->get_logger(), "    合并后共 %d 个有效点（含RGB），已保存到 %s", 
                valid_points, actual_cloud_file.c_str());
+    
+    // 同时保存纯XYZ版本供NICP使用（NICP不支持RGB）
+    const std::string actual_cloud_xyz = session_dir + "/actual_cloud_xyz.txt";
+    std::ofstream xyz_file(actual_cloud_xyz);
+    if (!xyz_file.is_open()) {
+        RCLCPP_ERROR(node_->get_logger(), "无法创建文件: %s", actual_cloud_xyz.c_str());
+        return false;
+    }
+    
+    // 保存纯XYZ数据
+    for (const auto& point : left_pcl->points) {
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+            continue;
+        }
+        xyz_file << (point.x * 1000.0) << " " 
+                << (point.y * 1000.0) << " " 
+                << (point.z * 1000.0) << "\n";
+    }
+    
+    for (const auto& point : right_pcl->points) {
+        if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+            continue;
+        }
+        xyz_file << (point.x * 1000.0) << " " 
+                << (point.y * 1000.0) << " " 
+                << (point.z * 1000.0) << "\n";
+    }
+    
+    xyz_file.close();
+    RCLCPP_INFO(node_->get_logger(), "    纯XYZ点云已保存到: %s (供NICP使用)", actual_cloud_xyz.c_str());
     
     if (valid_points == 0) {
         RCLCPP_ERROR(node_->get_logger(), "合并后的点云为空");
@@ -284,16 +368,18 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     
     // ========== 步骤2: 调用NICP进行点云配准 ==========
     // source = 模板点云 (glass_1.csv)
-    // target = 实际点云 (合并的左右点云)
+    // target = 实际点云 (合并的左右点云，仅XYZ)
     // 配准后得到：模板 → 实际 的变换矩阵
-    RCLCPP_INFO(node_->get_logger(), "  [2/4] 调用NICP进行点云配准...");
+    RCLCPP_INFO(node_->get_logger(), "  [2/5] 调用NICP进行点云配准...");
     RCLCPP_INFO(node_->get_logger(), "    source(模板): %s", template_cloud.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    target(实际): %s", actual_cloud_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    target(实际XYZ): %s", actual_cloud_xyz.c_str());
     
+    // NICP使用相对路径 ../outcomes/ 保存矩阵，所以需要从build目录运行
     std::ostringstream nicp_cmd;
-    nicp_cmd << nicp_exe
+    nicp_cmd << "cd " << nicp_dir << "/build && "
+             << "./nicp"
              << " --source " << template_cloud
-             << " --target " << actual_cloud_file
+             << " --target " << actual_cloud_xyz  // 使用纯XYZ版本
              << " --output " << output_aligned
              << " -i " << max_iterations
              << " -w " << normal_weight
@@ -305,30 +391,27 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     RCLCPP_INFO(node_->get_logger(), "    NICP输出:\n%s", nicp_output.c_str());
     
     // NICP会根据source文件名生成 {source_name}_transform_matrix.txt
-    // source是glass_1.csv，所以输出是 glass_1_transform_matrix.txt
+    // source是glass_1.csv，NICP会去掉_1后缀，生成glass_transform_matrix.txt
     std::string transform_matrix_file;
+    std::string session_matrix = session_dir + "/glass_transform_matrix.txt";
     
     // 检查outcomes目录（NICP默认输出位置）
-    std::string outcomes_matrix = nicp_dir + "/outcomes/glass_1_transform_matrix.txt";
-    std::string temp_matrix = temp_dir + "/glass_1_transform_matrix.txt";
+    std::string outcomes_matrix = nicp_dir + "/outcomes/glass_transform_matrix.txt";
     
     if (std::filesystem::exists(outcomes_matrix)) {
-        transform_matrix_file = outcomes_matrix;
-    } else if (std::filesystem::exists(temp_matrix)) {
-        transform_matrix_file = temp_matrix;
-    }
-    
-    if (transform_matrix_file.empty() || !std::filesystem::exists(transform_matrix_file)) {
+        // 复制矩阵文件到session目录
+        std::filesystem::copy_file(outcomes_matrix, session_matrix, 
+                                   std::filesystem::copy_options::overwrite_existing);
+        transform_matrix_file = session_matrix;
+        RCLCPP_INFO(node_->get_logger(), "    找到转换矩阵并复制到: %s", session_matrix.c_str());
+    } else {
         RCLCPP_ERROR(node_->get_logger(), "未找到转换矩阵文件");
-        RCLCPP_ERROR(node_->get_logger(), "  检查路径1: %s", temp_matrix.c_str());
-        RCLCPP_ERROR(node_->get_logger(), "  检查路径2: %s/outcomes/", nicp_dir.c_str());
+        RCLCPP_ERROR(node_->get_logger(), "  检查路径: %s", outcomes_matrix.c_str());
         return false;
     }
     
-    RCLCPP_INFO(node_->get_logger(), "    找到转换矩阵: %s", transform_matrix_file.c_str());
-    
     // ========== 步骤3: 调用transform_trajectory转换基准轨迹 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [3/4] 调用transform_trajectory转换轨迹...");
+    RCLCPP_INFO(node_->get_logger(), "  [3/5] 调用transform_trajectory转换轨迹...");
     
     if (!std::filesystem::exists(base_trajectory)) {
         RCLCPP_ERROR(node_->get_logger(), "基准轨迹文件不存在: %s", base_trajectory.c_str());
@@ -353,7 +436,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [4/4] 读取轨迹并转换为Pose数组...");
+    RCLCPP_INFO(node_->get_logger(), "  [4/5] 读取轨迹并转换为Pose数组...");
     
     std::ifstream traj_file(transformed_trajectory);
     if (!traj_file.is_open()) {
@@ -427,37 +510,32 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         }
     }
     
-    // ========== 清理中间文件 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [清理] 删除中间文件...");
-    try {
-        // 删除合并的点云文件
-        if (std::filesystem::exists(actual_cloud_file)) {
-            std::filesystem::remove(actual_cloud_file);
-            RCLCPP_DEBUG(node_->get_logger(), "    已删除: %s", actual_cloud_file.c_str());
+    // ========== 步骤5: 保存最终轨迹（调试用）==========
+    RCLCPP_INFO(node_->get_logger(), "  [5/5] 保存最终轨迹到文件...");
+    std::ofstream final_file(final_trajectory_file);
+    if (final_file.is_open()) {
+        // 直接保存数据，不添加注释（兼容CloudCompare）
+        for (const auto& pose : waypoints) {
+            // 位置转换为毫米，颜色设为红色(255, 0, 0)
+            final_file << (pose.position.x * 1000.0) << " "
+                      << (pose.position.y * 1000.0) << " "
+                      << (pose.position.z * 1000.0) << " "
+                      << "255 0 0\n";
         }
-        
-        // 删除配准输出文件
-        if (std::filesystem::exists(output_aligned)) {
-            std::filesystem::remove(output_aligned);
-            RCLCPP_DEBUG(node_->get_logger(), "    已删除: %s", output_aligned.c_str());
-        }
-        
-        // 删除转换矩阵文件
-        if (!transform_matrix_file.empty() && std::filesystem::exists(transform_matrix_file)) {
-            std::filesystem::remove(transform_matrix_file);
-            RCLCPP_DEBUG(node_->get_logger(), "    已删除: %s", transform_matrix_file.c_str());
-        }
-        
-        // 删除转换后的轨迹文件
-        if (std::filesystem::exists(transformed_trajectory)) {
-            std::filesystem::remove(transformed_trajectory);
-            RCLCPP_DEBUG(node_->get_logger(), "    已删除: %s", transformed_trajectory.c_str());
-        }
-        
-        RCLCPP_INFO(node_->get_logger(), "  ✓ 中间文件已清理");
-    } catch (const std::exception& e) {
-        RCLCPP_WARN(node_->get_logger(), "清理中间文件时出错: %s", e.what());
+        final_file.close();
+        RCLCPP_INFO(node_->get_logger(), "    最终轨迹点云已保存到: %s (红色标记)", final_trajectory_file.c_str());
     }
+    
+    // 保留所有中间文件用于调试
+    RCLCPP_INFO(node_->get_logger(), "  ✓ 所有中间文件已保存到: %s", session_dir.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 左点云(RGB): %s", left_cloud_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 右点云(RGB): %s", right_cloud_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 合并点云(RGB): %s", actual_cloud_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 合并点云(XYZ): %s", actual_cloud_xyz.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 配准结果: %s", output_aligned.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 转换矩阵: %s", transform_matrix_file.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 转换后轨迹: %s", transformed_trajectory.c_str());
+    RCLCPP_INFO(node_->get_logger(), "    - 最终轨迹点云(红色): %s", final_trajectory_file.c_str());
     
     return true;
 }
