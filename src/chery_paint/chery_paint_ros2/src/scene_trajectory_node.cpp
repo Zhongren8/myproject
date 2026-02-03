@@ -298,14 +298,14 @@ private:
         primitive.dimensions.resize(3);
         primitive.dimensions[primitive.BOX_X] = 2.0;  // 桌面宽度 1.0m (x方向)
         primitive.dimensions[primitive.BOX_Y] = 2.0;  // 桌面长度 2.0m (y方向)
-        primitive.dimensions[primitive.BOX_Z] = 0.05; // 桌面厚度 5cm
+        primitive.dimensions[primitive.BOX_Z] = 0.01; // 桌面厚度 1cm
 
-        // 桌面位置（机械臂底座在桌子上方5cm）
+        // 桌面位置（机械臂底座在桌子上方10cm）
         geometry_msgs::msg::Pose table_pose;
         table_pose.orientation.w = 1.0;
         table_pose.position.x = 0.0; // 桌子中心与机械臂基座对齐
         table_pose.position.y = 0.0;
-        table_pose.position.z = -0.075; // 桌面顶部在 z=-0.05（机械臂底座在桌子上方5cm）
+        table_pose.position.z = -0.10; // 桌面顶部在 z=-0.10（机械臂底座在桌子上方10cm）
 
         table.primitives.push_back(primitive);
         table.primitive_poses.push_back(table_pose);
@@ -316,7 +316,7 @@ private:
         planning_scene_interface_->applyCollisionObjects(collision_objects);
 
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        RCLCPP_INFO(this->get_logger(), "✓ 已添加桌面 (2.0m×2.0m×0.05m, 机械臂底座在桌面上方5cm)");
+        RCLCPP_INFO(this->get_logger(), "✓ 已添加桌面 (2.0m×2.0m×0.01m, 机械臂底座在桌面上方10cm)");
     }
 
     /**

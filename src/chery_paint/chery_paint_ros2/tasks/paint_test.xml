@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<root BTCPP_format="4">
+    <BehaviorTree ID="Paint">
+        <Sequence name="paint_sequence">
+
+            <!-- 步骤1: 移动到预喷漆位姿 -->
+            <MoveToNamedPose 
+                name="move_to_pre_paint"
+                pose_name="pre_paint"
+                velocity_scale="0.3"
+                acceleration_scale="0.05"/>
+            
+            <!-- 步骤2: 根据本地文件获取喷漆轨迹 -->
+            <ReadPaintTrajectoryfromFile 
+                waypoints="{paint_waypoints}"/>
+
+            <ToggleTrajectoryRecording command="start_with_reset"       
+                timeout="5.0"/>
+            
+            <!-- 步骤4: 执行喷漆轨迹 -->
+            <ExecutePaintTrajectory 
+                name="execute_paint_trajectory"
+                waypoints="{paint_waypoints}"
+                cartesian_speed="0.05"/>
+
+            <ToggleTrajectoryRecording command="stop" 
+                timeout="5.0"/>
+            
+            <!-- 步骤6: 返回Home位姿 -->
+            <MoveToNamedPose 
+                name="move_to_home"
+                pose_name="home"
+                velocity_scale="0.3"
+                acceleration_scale="0.05"/>
+            
+        </Sequence>
+    </BehaviorTree>
+</root>
