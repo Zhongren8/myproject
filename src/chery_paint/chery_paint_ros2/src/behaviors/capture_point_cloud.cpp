@@ -146,6 +146,13 @@ BT::NodeStatus CapturePointCloud::onStart()
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
+    // 创建降采样点云发布器（用于RViz可视化）
+    if (!downsampled_cloud_pub_)
+    {
+        downsampled_cloud_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
+            "down_sampled_point_cloud", 10);
+    }
+
     // 重置状态
     point_cloud_received_ = false;
     service_called_ = false;
@@ -235,12 +242,46 @@ BT::NodeStatus CapturePointCloud::onRunning()
     // 检查是否已接收到点云
     if (point_cloud_received_ && latest_point_cloud_)
     {
-        // 输出点云到黑板
+        // 输出原始点云到黑板（用于后续处理）
         setOutput("point_cloud", latest_point_cloud_);
         
+        // 降采样点云用于RViz可视化
+        auto downsampled_cloud = std::make_shared<sensor_msgs::msg::PointCloud2>();
+        downsampled_cloud->header = latest_point_cloud_->header;
+        downsampled_cloud->height = 1;  // 无序点云
+        downsampled_cloud->is_dense = latest_point_cloud_->is_dense;
+        downsampled_cloud->is_bigendian = latest_point_cloud_->is_bigendian;
+        downsampled_cloud->fields = latest_point_cloud_->fields;
+        downsampled_cloud->point_step = latest_point_cloud_->point_step;
+        
+        // 每100个点保留1个点
+        const size_t downsample_rate = 100;
+        size_t original_point_count = latest_point_cloud_->width * latest_point_cloud_->height;
+        size_t downsampled_point_count = (original_point_count + downsample_rate - 1) / downsample_rate;
+        
+        downsampled_cloud->width = downsampled_point_count;
+        downsampled_cloud->row_step = downsampled_cloud->point_step * downsampled_cloud->width;
+        downsampled_cloud->data.reserve(downsampled_cloud->row_step);
+        
+        // 降采样
+        for (size_t i = 0; i < original_point_count; i += downsample_rate)
+        {
+            size_t byte_offset = i * latest_point_cloud_->point_step;
+            downsampled_cloud->data.insert(
+                downsampled_cloud->data.end(),
+                latest_point_cloud_->data.begin() + byte_offset,
+                latest_point_cloud_->data.begin() + byte_offset + latest_point_cloud_->point_step
+            );
+        }
+        
+        // 发布降采样点云
+        downsampled_cloud_pub_->publish(*downsampled_cloud);
+        
         RCLCPP_INFO(node_->get_logger(), 
-                   "[%s] ✓ 点云获取成功", 
-                   this->name().c_str());
+                   "[%s] ✓ 点云获取成功 (原始: %zu 点, 降采样: %zu 点, 已发布到 down_sampled_point_cloud)", 
+                   this->name().c_str(),
+                   original_point_count,
+                   downsampled_point_count);
         
         return BT::NodeStatus::SUCCESS;
     }

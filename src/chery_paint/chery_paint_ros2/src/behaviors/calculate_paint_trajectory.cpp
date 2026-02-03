@@ -101,6 +101,13 @@ BT::NodeStatus CalculatePaintTrajectory::onStart()
     start_time_ = std::chrono::steady_clock::now();
     computed_waypoints_.clear();
     
+    // 创建轨迹发布器（用于RViz可视化）
+    if (!trajectory_pub_)
+    {
+        trajectory_pub_ = node_->create_publisher<nav_msgs::msg::Path>(
+            "calculated_paint_trajectory", 10);
+    }
+    
     // 启动异步计算
     computation_started_ = true;
     compute_future_ = std::async(std::launch::async, 
@@ -140,9 +147,26 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
             // 输出轨迹点到黑板
             setOutput("waypoints", computed_waypoints_);
             
+            // 发布轨迹到话题用于RViz可视化
+            nav_msgs::msg::Path trajectory_msg;
+            trajectory_msg.header.frame_id = "base_link";
+            trajectory_msg.header.stamp = node_->now();
+            
+            // 将 Pose 数组转换为 PoseStamped 数组
+            for (const auto& pose : computed_waypoints_) {
+                geometry_msgs::msg::PoseStamped pose_stamped;
+                pose_stamped.header = trajectory_msg.header;
+                pose_stamped.pose = pose;
+                trajectory_msg.poses.push_back(pose_stamped);
+            }
+            
+            trajectory_pub_->publish(trajectory_msg);
+            
             RCLCPP_INFO(node_->get_logger(), 
                        "[CalculatePaintTrajectory] ✓ 计算完成，共 %zu 个轨迹点（耗时 %.2fs）",
                        computed_waypoints_.size(), elapsed_seconds);
+            RCLCPP_INFO(node_->get_logger(), 
+                       "[CalculatePaintTrajectory] ✓ 轨迹已发布到话题: calculated_paint_trajectory");
             
             return BT::NodeStatus::SUCCESS;
         } else {

@@ -15,6 +15,8 @@
 #include <behaviortree_cpp/bt_factory.h>
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <nav_msgs/msg/path.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <mecheye_ros_interface/srv/capture_textured_point_cloud.hpp>
@@ -142,6 +144,9 @@ private:
     rclcpp::Node::SharedPtr node_;
     double timeout_;
     std::chrono::steady_clock::time_point start_time_;
+    
+    // 轨迹发布器（用于RViz可视化）
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr trajectory_pub_;
     
     // 异步计算
     std::future<bool> compute_future_;
@@ -290,6 +295,7 @@ private:
     rclcpp::Node::SharedPtr node_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr point_cloud_sub_;
     rclcpp::Client<mecheye_ros_interface::srv::CaptureTexturedPointCloud>::SharedPtr capture_client_;
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr downsampled_cloud_pub_;
     
     // TF2 坐标变换
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
