@@ -3,10 +3,10 @@
  * @brief 计算喷漆轨迹行为 - 调用NICP可执行文件
  * 
  * 该行为通过调用NICP包的可执行文件进行点云配准和轨迹转换：
- * 1. 将PointCloud2转换为CSV文件
- * 2. 调用 nicp 可执行文件进行点云配准
+ * 1. 将PointCloud2转换为CSV文件（并行化处理）
+ * 2. 调用 nicp 可执行文件进行点云配准（使用所有CPU核心）
  * 3. 调用 transform_trajectory 可执行文件转换基准轨迹
- * 4. 读取转换后的轨迹并输出waypoints
+ * 4. 读取转换后的轨迹并输出waypoints（并行化解析）
  * 
  * 注意：本文件不重写NICP算法，只调用已编译的可执行文件，保证算法的原始性。
  */
@@ -24,6 +24,9 @@
 #include <cmath>
 #include <array>
 #include <memory>
+#include <thread>
+#include <vector>
+#include <mutex>
 
 namespace chery_paint
 {
@@ -354,9 +357,14 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
-    // ========== 步骤2: 调用NICP进行点云配准 ==========
+    // 获取CPU核心数
+    unsigned int num_threads = std::thread::hardware_concurrency();
+    if (num_threads == 0) num_threads = 4;  // 备用默认值
+    
+    // ========== 步骤2: 调用NICP进行点云配准（使用所有CPU核心）==========
     std::ostringstream nicp_cmd;
     nicp_cmd << "cd " << nicp_dir << "/build && "
+             << "OMP_NUM_THREADS=" << num_threads << " "  // 设置OpenMP线程数
              << "./nicp"
              << " --source " << template_cloud
              << " --target " << actual_cloud_xyz
@@ -406,7 +414,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
-    // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组 ==========
+    // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组（并行化）==========
     
     std::ifstream traj_file(transformed_trajectory);
     if (!traj_file.is_open()) {
@@ -414,21 +422,35 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
-    waypoints.clear();
+    // 先读取所有行
+    std::vector<std::string> lines;
     std::string line;
-    int line_count = 0;
-    
     while (std::getline(traj_file, line)) {
-        if (line.empty() || line[0] == '#') continue;  // 跳过空行和注释
+        if (!line.empty() && line[0] != '#') {
+            lines.push_back(line);
+        }
+    }
+    traj_file.close();
+    
+    if (lines.empty()) {
+        RCLCPP_ERROR(node_->get_logger(), "轨迹文件为空或格式错误");
+        return false;
+    }
+    
+    // 并行解析轨迹点
+    waypoints.resize(lines.size());
+    std::vector<bool> valid_flags(lines.size(), false);
+    
+    // 使用所有CPU核心并行处理
+    auto parse_line = [&](size_t idx) {
+        std::string line_copy = lines[idx];
+        std::replace(line_copy.begin(), line_copy.end(), ',', ' ');
         
-        // 替换逗号为空格
-        std::replace(line.begin(), line.end(), ',', ' ');
-        
-        std::istringstream iss(line);
+        std::istringstream iss(line_copy);
         double x, y, z, rx, ry, rz;
         
         if (!(iss >> x >> y >> z >> rx >> ry >> rz)) {
-            continue;  // 跳过格式错误的行
+            return;  // 格式错误
         }
         
         // 创建Pose消息
@@ -453,11 +475,40 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         pose.orientation.y = cx * sy * cz + sx * cy * sz;
         pose.orientation.z = cx * cy * sz - sx * sy * cz;
         
-        waypoints.push_back(pose);
-        line_count++;
+        waypoints[idx] = pose;
+        valid_flags[idx] = true;
+    };
+    
+    // 创建线程池进行并行处理
+    std::vector<std::thread> threads;
+    size_t chunk_size = (lines.size() + num_threads - 1) / num_threads;
+    
+    for (unsigned int t = 0; t < num_threads; ++t) {
+        size_t start_idx = t * chunk_size;
+        size_t end_idx = std::min(start_idx + chunk_size, lines.size());
+        
+        if (start_idx >= lines.size()) break;
+        
+        threads.emplace_back([&, start_idx, end_idx]() {
+            for (size_t i = start_idx; i < end_idx; ++i) {
+                parse_line(i);
+            }
+        });
     }
     
-    traj_file.close();
+    // 等待所有线程完成
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    
+    // 移除无效的点
+    std::vector<geometry_msgs::msg::Pose> valid_waypoints;
+    for (size_t i = 0; i < waypoints.size(); ++i) {
+        if (valid_flags[i]) {
+            valid_waypoints.push_back(waypoints[i]);
+        }
+    }
+    waypoints = std::move(valid_waypoints);
     
     if (waypoints.empty()) {
         RCLCPP_ERROR(node_->get_logger(), "轨迹文件为空或格式错误");

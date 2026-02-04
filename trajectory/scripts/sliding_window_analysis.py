@@ -644,8 +644,8 @@ def main():
         actual_file = sys.argv[2]
         window_size = int(sys.argv[3]) if len(sys.argv) > 3 else None
     else:
-        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/trajectory_radians_plus30cm.csv'
-        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/01301518/tracking_data_1769757480.csv'
+        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/gripper_top_target_trajectory_142312.csv'
+        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/gripper_top_actual_trajectory_142408.csv'
         window_size = None
     
     output_dir = os.path.dirname(actual_file) or '.'

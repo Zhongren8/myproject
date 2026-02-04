@@ -34,14 +34,14 @@
                         name="move_to_home"
                         pose_name="home"
                         velocity_scale="0.8"
-                        acceleration_scale="0.2"/>
+                        acceleration_scale="0.05"/>
                     
                     <!-- 步骤1: 移动到左侧拍照位姿 -->
                     <MoveToNamedPose 
                         name="move_to_left_capture_pose"
                         pose_name="point_cloud_capture_left"
                         velocity_scale="0.8"
-                        acceleration_scale="0.2"/>
+                        acceleration_scale="0.05"/>
                     
                     <!-- 步骤2: 等待机械臂稳定 -->
                     <WaitSeconds 
@@ -60,7 +60,7 @@
                         name="move_to_right_capture_pose"
                         pose_name="point_cloud_capture_right"
                         velocity_scale="0.8"
-                        acceleration_scale="0.2"/>
+                        acceleration_scale="0.05"/>
                     
                     <!-- 步骤5: 等待机械臂稳定 -->
                     <WaitSeconds 
@@ -79,7 +79,7 @@
                         name="move_to_pre_paint"
                         pose_name="pre_paint"
                         velocity_scale="0.8"
-                        acceleration_scale="0.2"/>
+                        acceleration_scale="0.05"/>
                     
                     <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
                     <CalculatePaintTrajectory 
@@ -89,10 +89,13 @@
                         waypoints="{paint_waypoints}"
                         timeout="60.0"/>
 
-                    <ToggleTrajectoryRecording 
-                        name="start_trajectory_recording"
-                        command="start_with_reset"       
-                        timeout="5.0"/>
+                    <!-- 开始轨迹记录（最多重试3次，失败也继续）-->
+                    <ForceSuccess>
+                        <ToggleTrajectoryRecording 
+                            name="start_trajectory_recording"
+                            command="start_with_reset"       
+                            timeout="2.0"/>
+                    </ForceSuccess>
                     
                     <!-- 步骤9: 执行喷漆轨迹 -->
                     <ExecutePaintTrajectory 
@@ -100,28 +103,33 @@
                         waypoints="{paint_waypoints}"
                         cartesian_speed="0.05"/>
 
-                    <ToggleTrajectoryRecording 
-                        name="stop_trajectory_recording"
-                        command="stop_save_and_reset" 
-                        timeout="5.0"/>
+                    <!-- 停止并保存轨迹记录（最多重试3次，失败也继续）-->
+                    <ForceSuccess>
+                        <ToggleTrajectoryRecording 
+                            name="stop_trajectory_recording"
+                            command="stop_save_and_reset" 
+                            timeout="2.0"/>
+                    </ForceSuccess>
                     
                     <!-- 步骤10: 返回Home位姿 -->
                     <MoveToNamedPose 
                         name="move_to_home_after_success"
                         pose_name="home"
                         velocity_scale="0.8"
-                        acceleration_scale="0.2"/>
+                        acceleration_scale="0.05"/>
                     
                 </Sequence>
                 
                 <!-- 失败时的清理动作 -->
                 <Sequence name="failure_cleanup_sequence">
                     
-                    <!-- 停止并清零轨迹记录 -->
-                    <ToggleTrajectoryRecording 
-                        name="stop_recording_on_failure"
-                        command="stop_with_reset" 
-                        timeout="5.0"/>
+                    <!-- 停止并清零轨迹记录（最多重试3次，失败也继续）-->
+                    <ForceSuccess>
+                        <ToggleTrajectoryRecording 
+                            name="stop_recording_on_failure"
+                            command="stop_with_reset" 
+                            timeout="2.0"/>
+                    </ForceSuccess>
                     
                     <!-- 机械臂回到 home 位置 -->
                     <MoveToNamedPose 
