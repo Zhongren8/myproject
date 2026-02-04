@@ -9,21 +9,20 @@ import numpy as np
 import matplotlib.pyplot as plt
 import sys
 import os
+import re
+from datetime import datetime
 
 def load_ideal_trajectory(filename):
-    """加载理想轨迹 (x,y,z,roll,pitch,yaw)，单位mm和弧度"""
+    """加载理想轨迹（格式：timestamp,x,y,z,roll,pitch,yaw，无表头，单位米和弧度）"""
     if not os.path.exists(filename):
         print(f"错误：文件不存在 {filename}")
         return None
     
     try:
-        # 读取CSV，没有表头
+        # 读取CSV，没有表头，包含timestamp
         df = pd.read_csv(filename, header=None, 
-                        names=['x', 'y', 'z', 'roll', 'pitch', 'yaw'])
-        # 转换mm到m
-        df['x'] = df['x'] / 1000.0
-        df['y'] = df['y'] / 1000.0
-        df['z'] = df['z'] / 1000.0
+                        names=['timestamp', 'x', 'y', 'z', 'roll', 'pitch', 'yaw'])
+        # 数据已经是米为单位，不需要转换
         
         print(f"✓ 加载理想轨迹：{len(df)} 个点")
         return df
@@ -32,15 +31,16 @@ def load_ideal_trajectory(filename):
         return None
 
 def load_actual_trajectory(filename):
-    """加载实际轨迹数据"""
+    """加载实际轨迹数据（格式：timestamp,x,y,z,roll,pitch,yaw，无表头）"""
     if not os.path.exists(filename):
         print(f"错误：文件不存在 {filename}")
         return None
     
     try:
-        df = pd.read_csv(filename)
+        # 读取CSV，没有表头
+        df = pd.read_csv(filename, header=None,
+                        names=['timestamp', 'x', 'y', 'z', 'roll', 'pitch', 'yaw'])
         print(f"✓ 加载实际轨迹：{len(df)} 个点")
-        print(f"  列名: {list(df.columns)}")
         return df
     except Exception as e:
         print(f"错误：无法读取文件 {e}")
@@ -644,11 +644,30 @@ def main():
         actual_file = sys.argv[2]
         window_size = int(sys.argv[3]) if len(sys.argv) > 3 else None
     else:
-        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/gripper_top_target_trajectory_142312.csv'
-        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/gripper_top_actual_trajectory_142408.csv'
+        ideal_file = '/home/xuhongwei/AUBO_i10/trajectory/162956_gripper_top_target_trajectory.csv'
+        actual_file = '/home/xuhongwei/AUBO_i10/trajectory/163051_gripper_top_actual_trajectory.csv'
         window_size = None
     
-    output_dir = os.path.dirname(actual_file) or '.'
+    # 从 ideal_file 文件名提取时间戳并创建输出目录
+    ideal_basename = os.path.basename(ideal_file)
+    # 提取时间戳 (HHMMSS格式)
+    time_match = re.match(r'^(\d{6})_', ideal_basename)
+    if time_match:
+        time_str = time_match.group(1)
+        # 解析为可读格式
+        hour = time_str[0:2]
+        minute = time_str[2:4]
+        second = time_str[4:6]
+        
+        # 创建输出目录：trajectory/analysis_HHMMSS/
+        trajectory_dir = os.path.dirname(ideal_file)
+        output_dir = os.path.join(trajectory_dir, f'analysis_{time_str}')
+        os.makedirs(output_dir, exist_ok=True)
+        print(f"\n输出目录: {output_dir}")
+    else:
+        # 如果无法提取时间戳，使用默认目录
+        output_dir = os.path.dirname(actual_file) or '.'
+        print(f"\n警告: 无法从文件名提取时间戳，使用默认输出目录: {output_dir}")
     
     # 加载数据
     ideal_traj = load_ideal_trajectory(ideal_file)
