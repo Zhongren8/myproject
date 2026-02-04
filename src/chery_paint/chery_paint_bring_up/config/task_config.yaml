@@ -49,3 +49,7 @@
     #   4. 输入 localhost:1667（或自定义端口）连接
     groot_monitoring: true
     groot_port: 1667
+
+    # 轨迹执行节点配置
+    trajectory_execute_behavior:
+      trajectory_pull_up: 0.15  # 执行轨迹与实际轨迹相比，抬高的距离

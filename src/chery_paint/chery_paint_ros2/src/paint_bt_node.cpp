@@ -302,6 +302,9 @@ private:
         // ========== Groot2监控配置 ==========
         declare_parameter("groot_monitoring", false);
         declare_parameter("groot_port", 1667);
+        
+        // ========== 轨迹执行配置 ==========
+        declare_parameter("trajectory_execute_behavior.trajectory_pull_up", 0.0);
     }
 
     void loadConfig()

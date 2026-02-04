@@ -53,6 +53,47 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点（%s 坐标系）", 
                 name().c_str(), waypoints_.size(), end_effector_frame.c_str());
 
+    // 读取轨迹抬高参数（用于测试安全）
+    double trajectory_pull_up = node->get_parameter("trajectory_execute_behavior.trajectory_pull_up").as_double();
+    
+    // 应用轨迹抬高（z轴统一增加）
+    if (trajectory_pull_up > 0.001) {  // 大于1mm才应用
+        for (auto& pose : waypoints_) {
+            pose.position.z += trajectory_pull_up;
+        }
+        RCLCPP_WARN(node->get_logger(), "[%s] ⚠ 已应用轨迹抬高: +%.3f m (用于测试安全)", 
+                    name().c_str(), trajectory_pull_up);
+    }
+    
+    // 发送轨迹到发布节点用于可视化（无论是否抬高都发布）
+    auto publish_client = node->create_client<chery_paint_msg::srv::PublishTrajectory>(
+        "publish_trajectory_pull_up");
+    
+    if (publish_client->wait_for_service(std::chrono::milliseconds(500))) {
+        // 构建 Path 消息
+        nav_msgs::msg::Path path_msg;
+        path_msg.header.frame_id = "base_link";
+        path_msg.header.stamp = node->now();
+        
+        for (const auto& pose : waypoints_) {
+            geometry_msgs::msg::PoseStamped pose_stamped;
+            pose_stamped.header = path_msg.header;
+            pose_stamped.pose = pose;
+            path_msg.poses.push_back(pose_stamped);
+        }
+        
+        // 调用服务
+        auto request = std::make_shared<chery_paint_msg::srv::PublishTrajectory::Request>();
+        request->trajectory = path_msg;
+        
+        auto result = publish_client->async_send_request(request);
+        RCLCPP_INFO(node->get_logger(), "[%s] 已发送轨迹用于可视化（抬高: %.3f m）", 
+                    name().c_str(), trajectory_pull_up);
+    } else {
+        RCLCPP_WARN(node->get_logger(), "[%s] 发布服务 publish_trajectory_pull_up 不可用", 
+                    name().c_str());
+    }
+
     // 使用 MoveIt2 原生接口设置末端执行器坐标系
     // 保存原始末端执行器，用于稍后恢复
     original_end_effector_ = moveit_interface->getMoveGroup()->getEndEffectorLink();

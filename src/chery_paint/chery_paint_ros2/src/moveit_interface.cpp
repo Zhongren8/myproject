@@ -166,8 +166,59 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
         size_t failed_index = static_cast<size_t>(fraction * waypoints.size());
         if (failed_index < waypoints.size()) {
             const auto& failed = waypoints[failed_index];
-            RCLCPP_ERROR(node_->get_logger(), "大约在第%zu个waypoint失败: pos[%.3f, %.3f, %.3f]",
-                        failed_index, failed.position.x, failed.position.y, failed.position.z);
+            RCLCPP_ERROR(node_->get_logger(), "大约在第%zu个waypoint失败: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
+                        failed_index, 
+                        failed.position.x, failed.position.y, failed.position.z,
+                        failed.orientation.x, failed.orientation.y, failed.orientation.z, failed.orientation.w);
+            
+            // 打印前后几个点用于对比
+            if (failed_index > 0) {
+                const auto& prev = waypoints[failed_index - 1];
+                RCLCPP_INFO(node_->get_logger(), "  上一个成功点[%zu]: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
+                           failed_index - 1,
+                           prev.position.x, prev.position.y, prev.position.z,
+                           prev.orientation.x, prev.orientation.y, prev.orientation.z, prev.orientation.w);
+                
+                // 计算位置变化
+                double dx = failed.position.x - prev.position.x;
+                double dy = failed.position.y - prev.position.y;
+                double dz = failed.position.z - prev.position.z;
+                double dist = sqrt(dx*dx + dy*dy + dz*dz);
+                RCLCPP_INFO(node_->get_logger(), "  位置变化: [%.4f, %.4f, %.4f] 距离=%.4f m", dx, dy, dz, dist);
+            }
+            
+            // 尝试单独测试失败点的IK
+            RCLCPP_INFO(node_->get_logger(), "  尝试单独求解失败点的IK...");
+            auto robot_model = move_group_->getRobotModel();
+            auto joint_model_group = robot_model->getJointModelGroup(group_name_);
+            moveit::core::RobotState test_state(robot_model);
+            test_state.setToDefaultValues();
+            
+            // 尝试IK求解
+            bool ik_success = test_state.setFromIK(
+                joint_model_group,
+                failed,
+                move_group_->getEndEffectorLink(),
+                5.0  // 超时5秒
+            );
+            
+            if (ik_success) {
+                RCLCPP_WARN(node_->get_logger(), "  ⚠ IK可以求解，但在笛卡尔路径规划中失败（可能是路径连续性问题）");
+                
+                // 打印求解的关节角度
+                std::vector<double> joint_values;
+                test_state.copyJointGroupPositions(joint_model_group, joint_values);
+                std::stringstream ss;
+                ss << "  IK解的关节角度: [";
+                for (size_t i = 0; i < joint_values.size(); ++i) {
+                    ss << (joint_values[i] * 180.0 / M_PI);
+                    if (i < joint_values.size() - 1) ss << "°, ";
+                }
+                ss << "°]";
+                RCLCPP_INFO(node_->get_logger(), "%s", ss.str().c_str());
+            } else {
+                RCLCPP_ERROR(node_->get_logger(), "  ✗ IK无解（位置/姿态超出机械臂工作空间或关节限位）");
+            }
         }
         RCLCPP_ERROR(node_->get_logger(), "规划失败，完成度不足90%%");
         return false;

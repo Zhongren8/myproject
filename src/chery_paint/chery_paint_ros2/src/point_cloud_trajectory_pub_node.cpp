@@ -30,6 +30,12 @@ public:
         poses_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
             "calculated_paint_trajectory_poses", 10);
         
+        // 抬高后的轨迹发布器
+        path_pull_up_pub_ = this->create_publisher<nav_msgs::msg::Path>(
+            "calculated_paint_trajectory_pull_up", 10);
+        poses_pull_up_pub_ = this->create_publisher<geometry_msgs::msg::PoseArray>(
+            "calculated_paint_trajectory_pull_up_poses", 10);
+        
         // 创建服务
         cloud_service_ = this->create_service<chery_paint_msg::srv::PublishPointCloud>(
             "publish_point_cloud",
@@ -41,6 +47,11 @@ public:
             std::bind(&PointCloudTrajectoryPublisher::handlePublishTrajectory, this,
                       std::placeholders::_1, std::placeholders::_2));
         
+        trajectory_pull_up_service_ = this->create_service<chery_paint_msg::srv::PublishTrajectory>(
+            "publish_trajectory_pull_up",
+            std::bind(&PointCloudTrajectoryPublisher::handlePublishTrajectoryPullUp, this,
+                      std::placeholders::_1, std::placeholders::_2));
+        
         // 创建定时器，10Hz发布
         timer_ = this->create_wall_timer(
             std::chrono::milliseconds(100),
@@ -49,9 +60,12 @@ public:
         RCLCPP_INFO(this->get_logger(), "点云和轨迹发布节点已启动");
         RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_point_cloud");
         RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory");
+        RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory_pull_up");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /down_sampled_point_cloud (10Hz)");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory (Path, 10Hz)");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_poses (PoseArray, 10Hz)");
+        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_pull_up (Path, 10Hz)");
+        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_pull_up_poses (PoseArray, 10Hz)");
     }
 
 private:
@@ -96,6 +110,35 @@ private:
                    request->trajectory.poses.size(), cached_poses_ ? cached_poses_->poses.size() : 0);
     }
     
+    void handlePublishTrajectoryPullUp(
+        const std::shared_ptr<chery_paint_msg::srv::PublishTrajectory::Request> request,
+        std::shared_ptr<chery_paint_msg::srv::PublishTrajectory::Response> response)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        
+        if (!request->trajectory.poses.empty()) {
+            // 1. 缓存完整 Path - 直接用于显示轨迹线
+            cached_path_pull_up_ = std::make_shared<nav_msgs::msg::Path>(request->trajectory);
+            
+            // 2. 创建姿态 PoseArray - 降采样：每20个点保留一个姿态
+            auto pose_array = std::make_shared<geometry_msgs::msg::PoseArray>();
+            pose_array->header = request->trajectory.header;
+            
+            for (size_t i = 0; i < request->trajectory.poses.size(); ++i) {
+                if (i % 20 == 0) {
+                    pose_array->poses.push_back(request->trajectory.poses[i].pose);
+                }
+            }
+            
+            cached_poses_pull_up_ = pose_array;
+        }
+        
+        response->success = true;
+        response->message = "抬高轨迹已接收（姿态降采样）";
+        RCLCPP_INFO(this->get_logger(), "✓ 接收到抬高轨迹数据 (%zu 点) -> 降采样为 %zu 个姿态坐标轴", 
+                   request->trajectory.poses.size(), cached_poses_pull_up_ ? cached_poses_pull_up_->poses.size() : 0);
+    }
+    
     void publishData()
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -120,16 +163,33 @@ private:
             cached_poses_->header.stamp = this->now();
             poses_pub_->publish(*cached_poses_);
         }
+        
+        // 发布抬高后的轨迹 Path
+        if (cached_path_pull_up_)
+        {
+            cached_path_pull_up_->header.stamp = this->now();
+            path_pull_up_pub_->publish(*cached_path_pull_up_);
+        }
+        
+        // 发布抬高后的降采样姿态
+        if (cached_poses_pull_up_)
+        {
+            cached_poses_pull_up_->header.stamp = this->now();
+            poses_pull_up_pub_->publish(*cached_poses_pull_up_);
+        }
     }
     
     // 发布器
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr cloud_pub_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pub_;
     rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr poses_pub_;
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_pull_up_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr poses_pull_up_pub_;
     
     // 服务
     rclcpp::Service<chery_paint_msg::srv::PublishPointCloud>::SharedPtr cloud_service_;
     rclcpp::Service<chery_paint_msg::srv::PublishTrajectory>::SharedPtr trajectory_service_;
+    rclcpp::Service<chery_paint_msg::srv::PublishTrajectory>::SharedPtr trajectory_pull_up_service_;
     
     // 定时器
     rclcpp::TimerBase::SharedPtr timer_;
@@ -138,6 +198,8 @@ private:
     sensor_msgs::msg::PointCloud2::SharedPtr cached_cloud_;
     nav_msgs::msg::Path::SharedPtr cached_path_;
     geometry_msgs::msg::PoseArray::SharedPtr cached_poses_;
+    nav_msgs::msg::Path::SharedPtr cached_path_pull_up_;
+    geometry_msgs::msg::PoseArray::SharedPtr cached_poses_pull_up_;
     
     // 互斥锁
     std::mutex mutex_;
