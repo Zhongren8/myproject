@@ -1,5 +1,14 @@
 # TCP到夹爪标定结果
 # 标定时间: 2026-02-03
+#
+# ⚠️ 重要说明：
+# 1. 此配置文件仅用于 TF 发布（用于可视化和 TF 树）
+# 2. 机械臂实际执行轨迹时使用的是 URDF 中的定义
+# 3. 如需修改机械臂执行行为，必须同步修改以下 URDF 文件：
+#    路径: /home/xuhongwei/AUBO_i10/src/aubo_ros2_driver/aubo_description/urdf/aubo_i10.urdf.xacro
+#    修改位置: gripper_top_joint 的 origin 属性 (xyz 和 rpy 参数)
+# 4. 修改 URDF 后需要重新编译：colcon build --packages-select aubo_description
+# 5. 重启系统后生效：ros2 launch chery_paint_bring_up system.launch.py
 
 tcp_to_gripper:
 
@@ -18,15 +27,13 @@ tcp_to_gripper:
       z: 0.19158
     
     # 旋转四元数 (x, y, z, w) - ROS标准顺序
-    # 绕 z 轴逆时针旋转 90°
-    # 四元数计算: [0, 0, sin(45°), cos(45°)] = [0, 0, 0.707, 0.707]
+    # 绕 z 轴顺时针旋转 180°
+    # 四元数计算: [0, 0, sin(90°), cos(90°)] = [0, 0, 1, 0]
     rotation:
       x: 0.0
       y: 0.0
-      z: 0.0
-      w: 1.0
-      # z: 0.7071068
-      # w: 0.7071068
+      z: 1.0
+      w: 0.0
   
   # 工具偏移量 (可选，用于特殊应用)
   # 如需调整夹爪抓取点，可在此设置额外偏移

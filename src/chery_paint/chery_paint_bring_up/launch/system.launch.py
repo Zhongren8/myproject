@@ -511,7 +511,6 @@ def generate_launch_description():
         static_tf_node,                         # 0s: 立即启动
         # TF相关（立即启动）
         gripper_tf_node,                        # 0s: 立即发布TCP到夹爪TF
-        # 相机相关（立即启动）
         camera_node,                            # 0s: 立即启动相机
         camera_tf_node,                         # 0s: 立即发布手眼标定TF
         # 点云和轨迹发布节点（立即启动）
