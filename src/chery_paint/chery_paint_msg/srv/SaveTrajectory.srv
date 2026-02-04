@@ -1,0 +1,8 @@
+# 轨迹保存服务
+# 请求：轨迹数据和文件名称
+nav_msgs/Path trajectory
+string name
+---
+# 响应：保存结果
+bool success
+string message

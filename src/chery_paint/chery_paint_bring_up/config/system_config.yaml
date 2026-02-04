@@ -54,3 +54,8 @@
       trajectory_record_frame: "gripper_top"
       # 轨迹记录频率 (Hz)
       recording_rate: 50.0
+      
+    # ========== 轨迹保存节点配置 ==========
+    trajectory_saver:
+      # 轨迹保存路径
+      base_save_dir: "/home/xuhongwei/AUBO_i10/trajectory"

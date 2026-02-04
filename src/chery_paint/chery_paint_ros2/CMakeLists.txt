@@ -172,6 +172,19 @@ ament_target_dependencies(point_cloud_trajectory_pub_node
 )
 
 # ============================================================================
+# 轨迹保存节点
+# ============================================================================
+add_executable(trajectory_saver_node src/trajectory_saver_node.cpp)
+ament_target_dependencies(trajectory_saver_node
+  rclcpp
+  nav_msgs
+  geometry_msgs
+  tf2
+  tf2_ros
+  chery_paint_msg
+)
+
+# ============================================================================
 # 安装
 # ============================================================================
 install(TARGETS paint_behaviors
@@ -187,6 +200,7 @@ install(TARGETS
   camera_capture_node
   image_collector
   point_cloud_trajectory_pub_node
+  trajectory_saver_node
   DESTINATION lib/${PROJECT_NAME}
 )
 

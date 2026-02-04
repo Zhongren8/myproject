@@ -20,6 +20,7 @@ set(srv_files
   "srv/GetPaintTrajectory.srv"
   "srv/PublishPointCloud.srv"
   "srv/PublishTrajectory.srv"
+  "srv/SaveTrajectory.srv"
 )
 
 # Generate interfaces

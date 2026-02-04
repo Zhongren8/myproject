@@ -76,6 +76,13 @@ def generate_launch_description():
     trajectory_record_frame_default = scene_trajectory_config.get("trajectory_record_frame", "ee_link")
     recording_rate_default = scene_trajectory_config.get("recording_rate", 50.0)
     
+    # 加载轨迹保存配置
+    trajectory_saver_config = {}
+    if system_config:
+        trajectory_saver_config = system_config.get("/**", {}).get("ros__parameters", {}).get("trajectory_saver", {})
+    
+    base_save_dir_default = trajectory_saver_config.get("base_save_dir", "/home/xuhongwei/AUBO_i10/trajectory")
+    
     # 加载手眼标定结果
     handeye_config = load_yaml("chery_paint_bring_up", "config/handeye_result.yaml")
     
@@ -445,6 +452,17 @@ def generate_launch_description():
         }],
     )
 
+    # 轨迹保存节点
+    trajectory_saver_node = Node(
+        package="chery_paint_ros2",
+        executable="trajectory_saver_node",
+        name="trajectory_saver_node",
+        output="screen",
+        parameters=[{
+            "base_save_dir": base_save_dir_default,
+        }],
+    )
+
     # 点云和轨迹持续发布节点
     point_cloud_trajectory_pub_node = Node(
         package="chery_paint_ros2",
@@ -515,6 +533,7 @@ def generate_launch_description():
         camera_tf_node,                         # 0s: 立即发布手眼标定TF
         # 点云和轨迹发布节点（立即启动）
         point_cloud_trajectory_pub_node,        # 0s: 立即启动，等待服务调用
+        trajectory_saver_node,                  # 0s: 立即启动轨迹保存服务
         # 控制器（延迟启动，等待control_node就绪）
         delayed_joint_state_broadcaster,        # 12s: 等待control_node初始化（增加到12秒）
         delayed_joint_trajectory_controller,    # 17s: 等待broadcaster就绪
