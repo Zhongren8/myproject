@@ -332,7 +332,7 @@ private:
     rclcpp::Node::SharedPtr node_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr point_cloud_sub_;
     rclcpp::Client<mecheye_ros_interface::srv::CaptureTexturedPointCloud>::SharedPtr capture_client_;
-    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr downsampled_cloud_pub_;
+    rclcpp::Client<chery_paint_msg::srv::PublishPointCloud>::SharedPtr cloud_publish_client_;
     
     // TF2 坐标变换
     std::shared_ptr<tf2_ros::Buffer> tf_buffer_;

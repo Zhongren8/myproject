@@ -114,11 +114,11 @@ BT::NodeStatus CapturePointCloud::onStart()
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
-    // 创建降采样点云发布器（用于RViz可视化）
-    if (!downsampled_cloud_pub_)
+    // 创建点云发布服务客户端（发送给持续发布节点）
+    if (!cloud_publish_client_)
     {
-        downsampled_cloud_pub_ = node_->create_publisher<sensor_msgs::msg::PointCloud2>(
-            "down_sampled_point_cloud", 10);
+        cloud_publish_client_ = node_->create_client<chery_paint_msg::srv::PublishPointCloud>(
+            "publish_point_cloud");
     }
 
     // 重置状态
@@ -236,8 +236,15 @@ BT::NodeStatus CapturePointCloud::onRunning()
             );
         }
         
-        // 发布降采样点云
-        downsampled_cloud_pub_->publish(*downsampled_cloud);
+        // 通过服务发送降采样点云到持续发布节点
+        if (cloud_publish_client_)
+        {
+            auto request = std::make_shared<chery_paint_msg::srv::PublishPointCloud::Request>();
+            request->cloud = *downsampled_cloud;
+            
+            // 异步发送，不阻塞
+            cloud_publish_client_->async_send_request(request);
+        }
         
         RCLCPP_INFO(node_->get_logger(), "[%s] 完成", this->name().c_str());
         
