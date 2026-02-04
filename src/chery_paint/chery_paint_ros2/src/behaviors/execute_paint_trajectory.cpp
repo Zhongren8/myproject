@@ -90,7 +90,7 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
                     name().c_str());
     }
     
-    // 调用轨迹保存服务，保存目标轨迹
+    // 调用轨迹保存服务，保存目标轨迹（fire and forget，不阻塞）
     auto save_client = node->create_client<chery_paint_msg::srv::SaveTrajectory>("save_trajectory");
     
     if (save_client->wait_for_service(std::chrono::milliseconds(500))) {
@@ -101,22 +101,24 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         save_request->trajectory = path_msg;
         save_request->name = trajectory_name;
         
-        auto save_result = save_client->async_send_request(save_request);
+        // 异步发送，不等待响应（trajectory_saver_node 会立即返回并异步保存）
+        auto node_ptr = node;  // 捕获 node 指针供 lambda 使用
+        save_client->async_send_request(save_request,
+            [node_ptr, this, trajectory_name](rclcpp::Client<chery_paint_msg::srv::SaveTrajectory>::SharedFuture future) {
+                // 这个回调会在后台执行，不阻塞当前流程
+                try {
+                    auto response = future.get();
+                    if (response->success) {
+                        RCLCPP_INFO(node_ptr->get_logger(), "[%s] 目标轨迹保存请求已接收", 
+                                   name().c_str());
+                    }
+                } catch (const std::exception& e) {
+                    // 忽略错误，不影响主流程
+                }
+            });
         
-        // 等待保存结果（简单同步等待）
-        if (save_result.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
-            auto response = save_result.get();
-            if (response->success) {
-                RCLCPP_INFO(node->get_logger(), "[%s] 目标轨迹已保存: %s", 
-                           name().c_str(), trajectory_name.c_str());
-            } else {
-                RCLCPP_WARN(node->get_logger(), "[%s] 目标轨迹保存失败: %s", 
-                           name().c_str(), response->message.c_str());
-            }
-        } else {
-            RCLCPP_WARN(node->get_logger(), "[%s] 目标轨迹保存服务调用超时", 
-                       name().c_str());
-        }
+        RCLCPP_INFO(node->get_logger(), "[%s] 已发送目标轨迹保存请求: %s", 
+                   name().c_str(), trajectory_name.c_str());
     } else {
         RCLCPP_WARN(node->get_logger(), "[%s] 轨迹保存服务 save_trajectory 不可用", 
                     name().c_str());

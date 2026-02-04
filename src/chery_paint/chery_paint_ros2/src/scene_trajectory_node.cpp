@@ -55,15 +55,12 @@ public:
             return;
         }
 
-        // 添加桌面障碍物
-        addTableCollisionObject();
-
         // 初始化TF监听器
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
         // 声明并读取记录坐标系参数
-        this->declare_parameter("trajectory_record_frame", "ee_link");
+        this->declare_parameter("trajectory_record_frame", "gripper_top");
         trajectory_record_frame_ = this->get_parameter("trajectory_record_frame").as_string();
 
         // 创建轨迹发布器
@@ -85,6 +82,15 @@ public:
         pose_thread_ = std::thread(&SceneTrajectoryNode::publishRecordedTrajectoryPose, this);
 
         RCLCPP_INFO(this->get_logger(), "场景轨迹节点已启动 (记录坐标系: %s)", trajectory_record_frame_.c_str());
+        
+        // 使用定时器在节点完全初始化后添加碰撞对象（避免阻塞构造函数）
+        collision_timer_ = this->create_wall_timer(
+            std::chrono::milliseconds(100),
+            [this]() {
+                addTableCollisionObject();
+                RCLCPP_INFO(this->get_logger(), "✓ 桌面碰撞对象已添加");
+                collision_timer_->cancel();
+            });
     }
 
     ~SceneTrajectoryNode()
@@ -103,6 +109,7 @@ private:
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr recorded_trajectory_publisher_;
     rclcpp::Service<chery_paint_msg::srv::SendCommand>::SharedPtr trajectory_control_service_;
     rclcpp::Client<chery_paint_msg::srv::SaveTrajectory>::SharedPtr save_trajectory_client_;
+    rclcpp::TimerBase::SharedPtr collision_timer_;  // 用于异步添加碰撞对象
     nav_msgs::msg::Path recorded_trajectory_path_;
     std::atomic<bool> keep_publishing_;
     std::atomic<bool> is_recording_;
@@ -292,8 +299,8 @@ private:
             // 生成轨迹名称：<坐标系名称>_actual_trajectory
             std::string trajectory_name = trajectory_record_frame_ + "_actual_trajectory";
             
-            // 调用trajectory_saver服务
-            if (!save_trajectory_client_->wait_for_service(std::chrono::seconds(1)))
+            // 调用trajectory_saver服务（异步，不阻塞）
+            if (!save_trajectory_client_->wait_for_service(std::chrono::milliseconds(500)))
             {
                 response->success = false;
                 response->message = "轨迹保存服务不可用";
@@ -305,32 +312,28 @@ private:
             request->trajectory = trajectory_copy;
             request->name = trajectory_name;
             
-            auto result_future = save_trajectory_client_->async_send_request(request);
+            // 异步发送，使用回调处理结果
+            save_trajectory_client_->async_send_request(request,
+                [this, trajectory_name, pose_count](
+                    rclcpp::Client<chery_paint_msg::srv::SaveTrajectory>::SharedFuture future) {
+                    try {
+                        auto result = future.get();
+                        if (result->success) {
+                            RCLCPP_INFO(this->get_logger(), "轨迹保存成功: %s (共 %zu 个位姿)", 
+                                       trajectory_name.c_str(), pose_count);
+                        } else {
+                            RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
+                        }
+                    } catch (const std::exception& e) {
+                        RCLCPP_ERROR(this->get_logger(), "轨迹保存异常: %s", e.what());
+                    }
+                });
             
-            // 等待服务响应
-            if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), result_future, std::chrono::seconds(5)) ==
-                rclcpp::FutureReturnCode::SUCCESS)
-            {
-                auto result = result_future.get();
-                response->success = result->success;
-                response->message = result->message;
-                
-                if (result->success)
-                {
-                    RCLCPP_INFO(this->get_logger(), "轨迹保存成功: %s (共 %zu 个位姿)", 
-                               trajectory_name.c_str(), pose_count);
-                }
-                else
-                {
-                    RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
-                }
-            }
-            else
-            {
-                response->success = false;
-                response->message = "轨迹保存服务调用超时";
-                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务调用超时");
-            }
+            // 立即返回成功
+            response->success = true;
+            response->message = "轨迹保存请求已发送: " + trajectory_name + " (共 " + 
+                                std::to_string(pose_count) + " 个位姿)";
+            RCLCPP_INFO(this->get_logger(), "轨迹保存请求已发送: %s", trajectory_name.c_str());
         }
         else if (cmd == "stop_save_and_reset")
         {
@@ -357,8 +360,8 @@ private:
             // 生成轨迹名称
             std::string trajectory_name = trajectory_record_frame_ + "_actual_trajectory";
             
-            // 调用trajectory_saver服务
-            if (!save_trajectory_client_->wait_for_service(std::chrono::seconds(1)))
+            // 调用trajectory_saver服务（异步，不阻塞）
+            if (!save_trajectory_client_->wait_for_service(std::chrono::milliseconds(500)))
             {
                 response->success = false;
                 response->message = "轨迹保存服务不可用";
@@ -370,42 +373,36 @@ private:
             request->trajectory = trajectory_copy;
             request->name = trajectory_name;
             
-            auto result_future = save_trajectory_client_->async_send_request(request);
-            
-            // 等待服务响应
-            if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), result_future, std::chrono::seconds(5)) ==
-                rclcpp::FutureReturnCode::SUCCESS)
-            {
-                auto result = result_future.get();
-                
-                if (result->success)
-                {
-                    // 清空轨迹
-                    {
-                        std::lock_guard<std::mutex> lock(path_mutex_);
-                        recorded_trajectory_path_.poses.clear();
-                        recorded_trajectory_path_.header.stamp = this->now();
-                        recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
+            // 异步发送，使用回调处理结果
+            save_trajectory_client_->async_send_request(request,
+                [this, trajectory_name, pose_count](
+                    rclcpp::Client<chery_paint_msg::srv::SaveTrajectory>::SharedFuture future) {
+                    try {
+                        auto result = future.get();
+                        if (result->success) {
+                            RCLCPP_INFO(this->get_logger(), "轨迹已停止、保存: %s (共 %zu 个位姿)", 
+                                       trajectory_name.c_str(), pose_count);
+                        } else {
+                            RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
+                        }
+                    } catch (const std::exception& e) {
+                        RCLCPP_ERROR(this->get_logger(), "轨迹保存异常: %s", e.what());
                     }
-                    
-                    response->success = true;
-                    response->message = "轨迹已停止、保存并清空: " + trajectory_name + " (共 " + 
-                                        std::to_string(pose_count) + " 个位姿)";
-                    RCLCPP_INFO(this->get_logger(), "轨迹已停止、保存并清空: %s", trajectory_name.c_str());
-                }
-                else
-                {
-                    response->success = false;
-                    response->message = "轨迹保存失败: " + result->message;
-                    RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
-                }
-            }
-            else
+                });
+            
+            // 清空轨迹（立即执行，不等待保存完成）
             {
-                response->success = false;
-                response->message = "轨迹保存服务调用超时";
-                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务调用超时");
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                recorded_trajectory_path_.poses.clear();
+                recorded_trajectory_path_.header.stamp = this->now();
+                recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
             }
+            
+            // 立即返回成功
+            response->success = true;
+            response->message = "轨迹已停止、保存并清空: " + trajectory_name + " (共 " + 
+                                std::to_string(pose_count) + " 个位姿)";
+            RCLCPP_INFO(this->get_logger(), "轨迹保存请求已发送并清空: %s", trajectory_name.c_str());
         }
         else
         {

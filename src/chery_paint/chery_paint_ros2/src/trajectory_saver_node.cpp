@@ -6,6 +6,7 @@
  * - 提供服务接收并保存轨迹到CSV文件
  * - 自动创建时间戳目录（月日时分）
  * - 文件命名格式：<名称>_<时分秒>.csv
+ * - 异步保存：接收请求后立即返回，避免阻塞调用方
  */
 
 #include <rclcpp/rclcpp.hpp>
@@ -21,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <memory>
+#include <thread>
 
 class TrajectorySaverNode : public rclcpp::Node
 {
@@ -46,7 +48,7 @@ public:
 
 private:
     /**
-     * @brief 轨迹保存服务回调函数
+     * @brief 轨迹保存服务回调函数（立即返回，异步保存）
      */
     void handleSaveTrajectory(
         const std::shared_ptr<chery_paint_msg::srv::SaveTrajectory::Request> request,
@@ -68,18 +70,22 @@ private:
             return;
         }
         
-        // 保存轨迹
-        std::string filename = saveTrajectory(request->trajectory, request->name);
+        // 立即返回成功响应，避免阻塞调用方
+        response->success = true;
+        response->message = "轨迹保存请求已接收";
         
-        if (!filename.empty()) {
-            response->success = true;
-            response->message = "轨迹已保存: " + filename;
-            RCLCPP_INFO(this->get_logger(), "轨迹保存成功: %s", filename.c_str());
-        } else {
-            response->success = false;
-            response->message = "轨迹保存失败";
-            RCLCPP_ERROR(this->get_logger(), "轨迹保存失败");
-        }
+        // 异步保存轨迹（复制数据到新线程）
+        auto trajectory_copy = request->trajectory;
+        auto name_copy = request->name;
+        
+        std::thread([this, trajectory_copy, name_copy]() {
+            std::string filename = saveTrajectory(trajectory_copy, name_copy);
+            if (!filename.empty()) {
+                RCLCPP_INFO(this->get_logger(), "轨迹保存成功: %s", filename.c_str());
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", name_copy.c_str());
+            }
+        }).detach();
     }
     
     /**
@@ -97,11 +103,13 @@ private:
         localtime_r(&in_time_t, &local_tm);
         
         std::ostringstream filename_stream;
-        filename_stream << base_save_dir_ << "/" << name << "_"
-                       << std::setfill('0') 
+        filename_stream << base_save_dir_ << "/" 
+                        << std::setfill('0') 
                        << std::setw(2) << local_tm.tm_hour
                        << std::setw(2) << local_tm.tm_min
                        << std::setw(2) << local_tm.tm_sec
+                       << "_"
+                       << name 
                        << ".csv";
         std::string filename = filename_stream.str();
         
@@ -111,10 +119,6 @@ private:
             RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
             return "";
         }
-        
-        // 写入表头
-        file << "timestamp,x,y,z,roll,pitch,yaw\n";
-        
         // 写入数据
         for (const auto &pose_stamped : trajectory.poses) {
             // 时间戳

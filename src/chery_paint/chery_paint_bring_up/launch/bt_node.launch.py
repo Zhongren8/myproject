@@ -174,6 +174,6 @@ def generate_launch_description():
     return LaunchDescription([
         use_sim_time_arg,
         aubo_type_arg,
-        trajectory_server_node,
+        # trajectory_server_node,
         paint_bt_node,
     ])
