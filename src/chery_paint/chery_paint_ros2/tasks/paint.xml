@@ -14,6 +14,11 @@
     <BehaviorTree ID="Paint">
         <Sequence name="paint_sequence">
 
+            <!-- 步骤0: 对可视化进行清零并开始发布 -->
+            <TogglePointCloudTrajectoryPublisher 
+                name="reset_visualization"
+                command="start_with_reset"/>
+
             <MoveToNamedPose 
                 name="move_to_home"
                 pose_name="home"
@@ -82,7 +87,7 @@
                 waypoints="{paint_waypoints}"
                 cartesian_speed="0.05"/>
 
-            <ToggleTrajectoryRecording command="stop" 
+            <ToggleTrajectoryRecording command="stop_save_and_reset" 
                 timeout="5.0"/>
             
             <!-- 步骤10: 返回Home位姿 -->

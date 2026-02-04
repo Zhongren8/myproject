@@ -2,9 +2,11 @@
  * @file point_cloud_trajectory_pub_node.cpp
  * @brief 点云和轨迹持续发布节点
  * 
- * 提供两个服务来接收点云和轨迹数据，然后以10Hz频率持续发布：
+ * 提供服务来接收和控制点云、轨迹数据的发布：
  * - /publish_point_cloud: 接收降采样点云并持续发布到 /down_sampled_point_cloud
  * - /publish_trajectory: 接收轨迹并持续发布到 /calculated_paint_trajectory (Path) 和 /calculated_paint_trajectory_poses (PoseArray坐标轴)
+ * - /publish_trajectory_pull_up: 接收抬高轨迹并持续发布
+ * - ~/send_command: 控制发布行为 (start/stop/reset/start_with_reset/stop_with_reset)
  */
 
 #include <rclcpp/rclcpp.hpp>
@@ -13,6 +15,7 @@
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <chery_paint_msg/srv/publish_point_cloud.hpp>
 #include <chery_paint_msg/srv/publish_trajectory.hpp>
+#include <chery_paint_msg/srv/send_command.hpp>
 #include <memory>
 #include <mutex>
 
@@ -20,7 +23,7 @@ class PointCloudTrajectoryPublisher : public rclcpp::Node
 {
 public:
     PointCloudTrajectoryPublisher()
-        : Node("point_cloud_trajectory_publisher")
+        : Node("point_cloud_trajectory_publisher"), publishing_enabled_(true)
     {
         // 创建发布器
         cloud_pub_ = this->create_publisher<sensor_msgs::msg::PointCloud2>(
@@ -52,6 +55,12 @@ public:
             std::bind(&PointCloudTrajectoryPublisher::handlePublishTrajectoryPullUp, this,
                       std::placeholders::_1, std::placeholders::_2));
         
+        // 控制命令服务
+        command_service_ = this->create_service<chery_paint_msg::srv::SendCommand>(
+            "~/send_command",
+            std::bind(&PointCloudTrajectoryPublisher::handleCommand, this,
+                      std::placeholders::_1, std::placeholders::_2));
+        
         // 创建定时器，10Hz发布
         timer_ = this->create_wall_timer(
             std::chrono::milliseconds(100),
@@ -61,6 +70,7 @@ public:
         RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_point_cloud");
         RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory");
         RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory_pull_up");
+        RCLCPP_INFO(this->get_logger(), "  - 服务: ~/send_command (start/stop/reset/start_with_reset/stop_with_reset)");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /down_sampled_point_cloud (10Hz)");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory (Path, 10Hz)");
         RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_poses (PoseArray, 10Hz)");
@@ -139,9 +149,89 @@ private:
                    request->trajectory.poses.size(), cached_poses_pull_up_ ? cached_poses_pull_up_->poses.size() : 0);
     }
     
+    void handleCommand(
+        const std::shared_ptr<chery_paint_msg::srv::SendCommand::Request> request,
+        std::shared_ptr<chery_paint_msg::srv::SendCommand::Response> response)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        
+        std::string command = request->command;
+        
+        if (command == "start") {
+            publishing_enabled_ = true;
+            response->success = true;
+            response->message = "已开始发布";
+            RCLCPP_INFO(this->get_logger(), "✓ 开始发布点云和轨迹数据");
+        }
+        else if (command == "stop") {
+            publishing_enabled_ = false;
+            response->success = true;
+            response->message = "已停止发布";
+            RCLCPP_INFO(this->get_logger(), "✓ 停止发布点云和轨迹数据");
+        }
+        else if (command == "reset") {
+            clearAndPublishEmpty();
+            response->success = true;
+            response->message = "已清零数据并发布空消息";
+            RCLCPP_INFO(this->get_logger(), "✓ 已清零所有缓存数据并发布空消息（用于RViz刷新）");
+        }
+        else if (command == "start_with_reset") {
+            clearAndPublishEmpty();
+            publishing_enabled_ = true;
+            response->success = true;
+            response->message = "已清零数据并开始发布";
+            RCLCPP_INFO(this->get_logger(), "✓ 已清零数据并开始发布");
+        }
+        else if (command == "stop_with_reset") {
+            publishing_enabled_ = false;
+            clearAndPublishEmpty();
+            response->success = true;
+            response->message = "已停止发布并清零数据";
+            RCLCPP_INFO(this->get_logger(), "✓ 已停止发布并清零数据");
+        }
+        else {
+            response->success = false;
+            response->message = "未知命令: " + command + " (支持: start/stop/reset/start_with_reset/stop_with_reset)";
+            RCLCPP_WARN(this->get_logger(), "✗ 未知命令: %s", command.c_str());
+        }
+    }
+    
+    void clearAndPublishEmpty()
+    {
+        // 清空所有缓存数据
+        cached_cloud_.reset();
+        cached_path_.reset();
+        cached_poses_.reset();
+        cached_path_pull_up_.reset();
+        cached_poses_pull_up_.reset();
+        
+        // 发布空消息以刷新RViz显示
+        auto empty_cloud = std::make_shared<sensor_msgs::msg::PointCloud2>();
+        empty_cloud->header.stamp = this->now();
+        empty_cloud->header.frame_id = "base_link";
+        cloud_pub_->publish(*empty_cloud);
+        
+        auto empty_path = std::make_shared<nav_msgs::msg::Path>();
+        empty_path->header.stamp = this->now();
+        empty_path->header.frame_id = "base_link";
+        path_pub_->publish(*empty_path);
+        path_pull_up_pub_->publish(*empty_path);
+        
+        auto empty_poses = std::make_shared<geometry_msgs::msg::PoseArray>();
+        empty_poses->header.stamp = this->now();
+        empty_poses->header.frame_id = "base_link";
+        poses_pub_->publish(*empty_poses);
+        poses_pull_up_pub_->publish(*empty_poses);
+    }
+    
     void publishData()
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        
+        // 只有在启用发布时才发布数据
+        if (!publishing_enabled_) {
+            return;
+        }
         
         // 发布点云
         if (cached_cloud_)
@@ -190,6 +280,7 @@ private:
     rclcpp::Service<chery_paint_msg::srv::PublishPointCloud>::SharedPtr cloud_service_;
     rclcpp::Service<chery_paint_msg::srv::PublishTrajectory>::SharedPtr trajectory_service_;
     rclcpp::Service<chery_paint_msg::srv::PublishTrajectory>::SharedPtr trajectory_pull_up_service_;
+    rclcpp::Service<chery_paint_msg::srv::SendCommand>::SharedPtr command_service_;
     
     // 定时器
     rclcpp::TimerBase::SharedPtr timer_;
@@ -200,6 +291,9 @@ private:
     geometry_msgs::msg::PoseArray::SharedPtr cached_poses_;
     nav_msgs::msg::Path::SharedPtr cached_path_pull_up_;
     geometry_msgs::msg::PoseArray::SharedPtr cached_poses_pull_up_;
+    
+    // 发布控制标志
+    bool publishing_enabled_;
     
     // 互斥锁
     std::mutex mutex_;

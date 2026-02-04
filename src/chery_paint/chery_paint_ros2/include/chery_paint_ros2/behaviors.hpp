@@ -204,6 +204,37 @@ private:
     std::shared_future<chery_paint_msg::srv::SendCommand::Response::SharedPtr> future_result_;
 };
 
+/**
+ * @brief 控制可视化发布的行为
+ *
+ * 通过服务调用控制点云和轨迹发布节点的发布行为（开始/停止/重置）。
+ *
+ * 输入端口:
+ *   - command: 控制命令（start/stop/reset/start_with_reset/stop_with_reset）
+ *   - timeout: 服务超时时间（秒），默认5.0
+ */
+class ToggleVisualizationPublishing : public BT::StatefulActionNode
+{
+public:
+    ToggleVisualizationPublishing(const std::string &name, 
+                                  const BT::NodeConfig &config,
+                                  rclcpp::Node::SharedPtr node);
+
+    static BT::PortsList providedPorts();
+
+    BT::NodeStatus onStart() override;
+    BT::NodeStatus onRunning() override;
+    void onHalted() override;
+
+private:
+    rclcpp::Node::SharedPtr node_;
+    rclcpp::Client<chery_paint_msg::srv::SendCommand>::SharedPtr client_;
+    std::string command_;
+    double service_timeout_;
+    std::chrono::steady_clock::time_point request_time_;
+    std::shared_future<chery_paint_msg::srv::SendCommand::Response::SharedPtr> future_result_;
+};
+
 }  // namespace chery_paint
 
 // ============================================================================
