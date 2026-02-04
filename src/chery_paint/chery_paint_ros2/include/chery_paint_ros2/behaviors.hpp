@@ -29,6 +29,7 @@
 #include "chery_paint_msg/srv/send_command.hpp"
 #include "chery_paint_msg/srv/publish_point_cloud.hpp"
 #include "chery_paint_msg/srv/publish_trajectory.hpp"
+#include "chery_paint_msg/srv/save_trajectory.hpp"
 
 #include <string>
 #include <vector>

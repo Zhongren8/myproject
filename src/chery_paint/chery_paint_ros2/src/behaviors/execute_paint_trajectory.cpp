@@ -68,26 +68,57 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     auto publish_client = node->create_client<chery_paint_msg::srv::PublishTrajectory>(
         "publish_trajectory_pull_up");
     
+    nav_msgs::msg::Path path_msg;
+    path_msg.header.frame_id = "base_link";
+    path_msg.header.stamp = node->now();
+    
+    for (const auto& pose : waypoints_) {
+        geometry_msgs::msg::PoseStamped pose_stamped;
+        pose_stamped.header = path_msg.header;
+        pose_stamped.pose = pose;
+        path_msg.poses.push_back(pose_stamped);
+    }
+    
     if (publish_client->wait_for_service(std::chrono::milliseconds(500))) {
         // 构建 Path 消息
-        nav_msgs::msg::Path path_msg;
-        path_msg.header.frame_id = "base_link";
-        path_msg.header.stamp = node->now();
-        
-        for (const auto& pose : waypoints_) {
-            geometry_msgs::msg::PoseStamped pose_stamped;
-            pose_stamped.header = path_msg.header;
-            pose_stamped.pose = pose;
-            path_msg.poses.push_back(pose_stamped);
-        }
-        
-        // 调用服务
         auto request = std::make_shared<chery_paint_msg::srv::PublishTrajectory::Request>();
         request->trajectory = path_msg;
         
         auto result = publish_client->async_send_request(request);
     } else {
         RCLCPP_WARN(node->get_logger(), "[%s] 发布服务 publish_trajectory_pull_up 不可用", 
+                    name().c_str());
+    }
+    
+    // 调用轨迹保存服务，保存目标轨迹
+    auto save_client = node->create_client<chery_paint_msg::srv::SaveTrajectory>("save_trajectory");
+    
+    if (save_client->wait_for_service(std::chrono::milliseconds(500))) {
+        // 生成轨迹名称：<末端坐标系名称>_target_trajectory
+        std::string trajectory_name = end_effector_frame + "_target_trajectory";
+        
+        auto save_request = std::make_shared<chery_paint_msg::srv::SaveTrajectory::Request>();
+        save_request->trajectory = path_msg;
+        save_request->name = trajectory_name;
+        
+        auto save_result = save_client->async_send_request(save_request);
+        
+        // 等待保存结果（简单同步等待）
+        if (save_result.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
+            auto response = save_result.get();
+            if (response->success) {
+                RCLCPP_INFO(node->get_logger(), "[%s] 目标轨迹已保存: %s", 
+                           name().c_str(), trajectory_name.c_str());
+            } else {
+                RCLCPP_WARN(node->get_logger(), "[%s] 目标轨迹保存失败: %s", 
+                           name().c_str(), response->message.c_str());
+            }
+        } else {
+            RCLCPP_WARN(node->get_logger(), "[%s] 目标轨迹保存服务调用超时", 
+                       name().c_str());
+        }
+    } else {
+        RCLCPP_WARN(node->get_logger(), "[%s] 轨迹保存服务 save_trajectory 不可用", 
                     name().c_str());
     }
 

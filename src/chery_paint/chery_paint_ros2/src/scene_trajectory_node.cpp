@@ -24,22 +24,12 @@
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include "chery_paint_msg/srv/send_command.hpp"
+#include "chery_paint_msg/srv/save_trajectory.hpp"
 #include <thread>
 #include <chrono>
 #include <algorithm>
 #include <atomic>
 #include <mutex>
-#include <fstream>
-#include <iomanip>
-#include <sstream>
-#include <ctime>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <fstream>
-#include <iomanip>
-#include <cmath>
-#include <sys/stat.h>
-#include <sys/types.h>
 
 class SceneTrajectoryNode : public rclcpp::Node
 {
@@ -88,6 +78,9 @@ public:
             std::bind(&SceneTrajectoryNode::handleTrajectoryControl, this,
                       std::placeholders::_1, std::placeholders::_2));
 
+        // 创建轨迹保存服务客户端
+        save_trajectory_client_ = this->create_client<chery_paint_msg::srv::SaveTrajectory>("save_trajectory");
+
         // 启动位姿发布线程
         pose_thread_ = std::thread(&SceneTrajectoryNode::publishRecordedTrajectoryPose, this);
 
@@ -109,6 +102,7 @@ private:
     std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr recorded_trajectory_publisher_;
     rclcpp::Service<chery_paint_msg::srv::SendCommand>::SharedPtr trajectory_control_service_;
+    rclcpp::Client<chery_paint_msg::srv::SaveTrajectory>::SharedPtr save_trajectory_client_;
     nav_msgs::msg::Path recorded_trajectory_path_;
     std::atomic<bool> keep_publishing_;
     std::atomic<bool> is_recording_;
@@ -171,99 +165,6 @@ private:
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
         return false;
-    }
-
-    /**
-     * @brief 将四元数转换为欧拉角（roll, pitch, yaw）
-     */
-    void quaternionToRPY(const geometry_msgs::msg::Quaternion &q, 
-                         double &roll, double &pitch, double &yaw)
-    {
-        tf2::Quaternion tf_q(q.x, q.y, q.z, q.w);
-        tf2::Matrix3x3 m(tf_q);
-        m.getRPY(roll, pitch, yaw);
-    }
-
-    /**
-     * @brief 保存轨迹数据到CSV文件
-     * @return 保存的文件路径，失败则返回空字符串
-     */
-    std::string saveTrajectoryToCSV()
-    {
-        std::lock_guard<std::mutex> lock(path_mutex_);
-        
-        if (recorded_trajectory_path_.poses.empty())
-        {
-            RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
-            return "";
-        }
-
-        // 创建基础目录
-        std::string base_dir = "/home/xuhongwei/AUBO_i10/trajectory";
-        
-        // 创建日期时间子目录（格式：MMDDHHmm）
-        auto now = std::chrono::system_clock::now();
-        auto in_time_t = std::chrono::system_clock::to_time_t(now);
-        std::tm local_tm;
-        localtime_r(&in_time_t, &local_tm);
-        
-        std::ostringstream date_dir_stream;
-        date_dir_stream << std::setfill('0') 
-                       << std::setw(2) << (local_tm.tm_mon + 1)
-                       << std::setw(2) << local_tm.tm_mday
-                       << std::setw(2) << local_tm.tm_hour
-                       << std::setw(2) << local_tm.tm_min;
-        std::string date_dir = base_dir + "/" + date_dir_stream.str();
-        
-        // 创建目录（如果不存在）
-        mkdir(base_dir.c_str(), 0755);
-        mkdir(date_dir.c_str(), 0755);
-        
-        // 生成文件名（tracking_data_时间戳.csv）
-        auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
-            now.time_since_epoch()).count();
-        std::string filename = date_dir + "/tracking_data_" + 
-                              std::to_string(timestamp) + ".csv";
-        
-        // 写入CSV文件
-        std::ofstream file(filename);
-        if (!file.is_open())
-        {
-            RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
-            return "";
-        }
-        
-        // 写入表头
-        file << "timestamp,x,y,z,roll,pitch,yaw\n";
-        
-        // 写入数据
-        for (const auto &pose_stamped : recorded_trajectory_path_.poses)
-        {
-            // 直接使用原始时间戳（秒）
-            rclcpp::Time current_time(pose_stamped.header.stamp);
-            double timestamp = current_time.seconds();
-            
-            // 转换姿态为RPY
-            double roll, pitch, yaw;
-            quaternionToRPY(pose_stamped.pose.orientation, roll, pitch, yaw);
-            
-            // 写入数据行
-            file << std::fixed << std::setprecision(6)
-                 << timestamp << ","
-                 << pose_stamped.pose.position.x << ","
-                 << pose_stamped.pose.position.y << ","
-                 << pose_stamped.pose.position.z << ","
-                 << roll << ","
-                 << pitch << ","
-                 << yaw << "\n";
-        }
-        
-        file.close();
-        RCLCPP_INFO(this->get_logger(), 
-                   "轨迹已保存: %s (%zu个点)", 
-                   filename.c_str(), recorded_trajectory_path_.poses.size());
-        
-        return filename;
     }
 
     void addTableCollisionObject()
@@ -371,85 +272,64 @@ private:
         }
         else if (cmd == "save_to_file")
         {
-            // 获取当前时间并创建文件夹
-            auto now = std::chrono::system_clock::now();
-            auto now_time_t = std::chrono::system_clock::to_time_t(now);
-            auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                now.time_since_epoch()) % 1000;
+            // 检查轨迹是否为空
+            size_t pose_count = 0;
+            nav_msgs::msg::Path trajectory_copy;
+            {
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                pose_count = recorded_trajectory_path_.poses.size();
+                trajectory_copy = recorded_trajectory_path_;
+            }
             
-            std::tm local_tm;
-            localtime_r(&now_time_t, &local_tm);
-            
-            // 创建日期时间文件夹名 (格式: MMDDHHmm)
-            char folder_name[32];
-            std::strftime(folder_name, sizeof(folder_name), "%m%d%H%M", &local_tm);
-            
-            std::string trajectory_base_path = "/home/xuhongwei/AUBO_i10/trajectory";
-            std::string folder_path = trajectory_base_path + "/" + folder_name;
-            
-            // 创建文件夹（如果不存在）
-            mkdir(trajectory_base_path.c_str(), 0755);
-            mkdir(folder_path.c_str(), 0755);
-            
-            // 创建文件名 (格式: tracking_data_<timestamp>.csv)
-            auto timestamp_sec = std::chrono::duration_cast<std::chrono::seconds>(
-                now.time_since_epoch()).count();
-            std::string filename = folder_path + "/tracking_data_" + 
-                                   std::to_string(timestamp_sec) + ".csv";
-            
-            // 保存轨迹数据
-            std::ofstream outfile(filename);
-            if (!outfile.is_open())
+            if (pose_count == 0)
             {
                 response->success = false;
-                response->message = "无法创建文件: " + filename;
-                RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
+                response->message = "轨迹为空，无法保存";
+                RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
+                return;
+            }
+            
+            // 生成轨迹名称：<坐标系名称>_actual_trajectory
+            std::string trajectory_name = trajectory_record_frame_ + "_actual_trajectory";
+            
+            // 调用trajectory_saver服务
+            if (!save_trajectory_client_->wait_for_service(std::chrono::seconds(1)))
+            {
+                response->success = false;
+                response->message = "轨迹保存服务不可用";
+                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务不可用");
+                return;
+            }
+            
+            auto request = std::make_shared<chery_paint_msg::srv::SaveTrajectory::Request>();
+            request->trajectory = trajectory_copy;
+            request->name = trajectory_name;
+            
+            auto result_future = save_trajectory_client_->async_send_request(request);
+            
+            // 等待服务响应
+            if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), result_future, std::chrono::seconds(5)) ==
+                rclcpp::FutureReturnCode::SUCCESS)
+            {
+                auto result = result_future.get();
+                response->success = result->success;
+                response->message = result->message;
+                
+                if (result->success)
+                {
+                    RCLCPP_INFO(this->get_logger(), "轨迹保存成功: %s (共 %zu 个位姿)", 
+                               trajectory_name.c_str(), pose_count);
+                }
+                else
+                {
+                    RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
+                }
             }
             else
             {
-                size_t pose_count = 0;
-                {
-                    std::lock_guard<std::mutex> lock(path_mutex_);
-                    pose_count = recorded_trajectory_path_.poses.size();
-                    
-                    if (pose_count == 0)
-                    {
-                        outfile.close();
-                        response->success = false;
-                        response->message = "轨迹为空，无法保存";
-                        RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
-                        return;
-                    }
-                    
-                    // 写入CSV表头
-                    outfile << "timestamp,x,y,z,roll,pitch,yaw\n";
-                    outfile << std::fixed << std::setprecision(6);
-                    
-                    // 写入每个位姿数据
-                    for (const auto& pose_stamped : recorded_trajectory_path_.poses)
-                    {
-                        double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
-                        double x = pose_stamped.pose.position.x;
-                        double y = pose_stamped.pose.position.y;
-                        double z = pose_stamped.pose.position.z;
-                        
-                        double roll, pitch, yaw;
-                        quaternionToEuler(pose_stamped.pose.orientation, roll, pitch, yaw);
-                        
-                        outfile << timestamp << ","
-                                << x << ","
-                                << y << ","
-                                << z << ","
-                                << roll << ","
-                                << pitch << ","
-                                << yaw << "\n";
-                    }
-                }
-                
-                outfile.close();
-                response->success = true;
-                response->message = "轨迹已保存至: " + filename + " (共 " + 
-                                    std::to_string(pose_count) + " 个位姿)";
+                response->success = false;
+                response->message = "轨迹保存服务调用超时";
+                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务调用超时");
             }
         }
         else if (cmd == "stop_save_and_reset")
@@ -457,85 +337,74 @@ private:
             // 组合命令：停止 -> 保存 -> 清空
             is_recording_ = false;
             
-            // 创建时间戳文件夹和文件名
-            auto now = std::chrono::system_clock::now();
-            auto now_time_t = std::chrono::system_clock::to_time_t(now);
-            
-            std::tm local_tm;
-            localtime_r(&now_time_t, &local_tm);
-            
-            char folder_name[32];
-            std::strftime(folder_name, sizeof(folder_name), "%m%d%H%M", &local_tm);
-            
-            std::string trajectory_base_path = "/home/xuhongwei/AUBO_i10/trajectory";
-            std::string folder_path = trajectory_base_path + "/" + folder_name;
-            
-            mkdir(trajectory_base_path.c_str(), 0755);
-            mkdir(folder_path.c_str(), 0755);
-            
-            auto timestamp_sec = std::chrono::duration_cast<std::chrono::seconds>(
-                now.time_since_epoch()).count();
-            std::string filename = folder_path + "/tracking_data_" + 
-                                   std::to_string(timestamp_sec) + ".csv";
-            
-            // 保存并清空
-            std::ofstream outfile(filename);
+            // 获取轨迹数据
             size_t pose_count = 0;
+            nav_msgs::msg::Path trajectory_copy;
+            {
+                std::lock_guard<std::mutex> lock(path_mutex_);
+                pose_count = recorded_trajectory_path_.poses.size();
+                trajectory_copy = recorded_trajectory_path_;
+            }
             
-            if (!outfile.is_open())
+            if (pose_count == 0)
             {
                 response->success = false;
-                response->message = "无法创建文件: " + filename;
-                RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
+                response->message = "轨迹为空，无法保存";
+                RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
+                return;
+            }
+            
+            // 生成轨迹名称
+            std::string trajectory_name = trajectory_record_frame_ + "_actual_trajectory";
+            
+            // 调用trajectory_saver服务
+            if (!save_trajectory_client_->wait_for_service(std::chrono::seconds(1)))
+            {
+                response->success = false;
+                response->message = "轨迹保存服务不可用";
+                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务不可用");
+                return;
+            }
+            
+            auto request = std::make_shared<chery_paint_msg::srv::SaveTrajectory::Request>();
+            request->trajectory = trajectory_copy;
+            request->name = trajectory_name;
+            
+            auto result_future = save_trajectory_client_->async_send_request(request);
+            
+            // 等待服务响应
+            if (rclcpp::spin_until_future_complete(this->get_node_base_interface(), result_future, std::chrono::seconds(5)) ==
+                rclcpp::FutureReturnCode::SUCCESS)
+            {
+                auto result = result_future.get();
+                
+                if (result->success)
+                {
+                    // 清空轨迹
+                    {
+                        std::lock_guard<std::mutex> lock(path_mutex_);
+                        recorded_trajectory_path_.poses.clear();
+                        recorded_trajectory_path_.header.stamp = this->now();
+                        recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
+                    }
+                    
+                    response->success = true;
+                    response->message = "轨迹已停止、保存并清空: " + trajectory_name + " (共 " + 
+                                        std::to_string(pose_count) + " 个位姿)";
+                    RCLCPP_INFO(this->get_logger(), "轨迹已停止、保存并清空: %s", trajectory_name.c_str());
+                }
+                else
+                {
+                    response->success = false;
+                    response->message = "轨迹保存失败: " + result->message;
+                    RCLCPP_ERROR(this->get_logger(), "轨迹保存失败: %s", result->message.c_str());
+                }
             }
             else
             {
-                {
-                    std::lock_guard<std::mutex> lock(path_mutex_);
-                    pose_count = recorded_trajectory_path_.poses.size();
-                    
-                    if (pose_count == 0)
-                    {
-                        outfile.close();
-                        response->success = false;
-                        response->message = "轨迹为空，无法保存";
-                        RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
-                        return;
-                    }
-                    
-                    // 写入CSV
-                    outfile << "timestamp,x,y,z,roll,pitch,yaw\n";
-                    outfile << std::fixed << std::setprecision(6);
-                    
-                    for (const auto& pose_stamped : recorded_trajectory_path_.poses)
-                    {
-                        double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
-                        double x = pose_stamped.pose.position.x;
-                        double y = pose_stamped.pose.position.y;
-                        double z = pose_stamped.pose.position.z;
-                        
-                        double roll, pitch, yaw;
-                        quaternionToEuler(pose_stamped.pose.orientation, roll, pitch, yaw);
-                        
-                        outfile << timestamp << ","
-                                << x << ","
-                                << y << ","
-                                << z << ","
-                                << roll << ","
-                                << pitch << ","
-                                << yaw << "\n";
-                    }
-                    
-                    // 清空轨迹
-                    recorded_trajectory_path_.poses.clear();
-                    recorded_trajectory_path_.header.stamp = this->now();
-                    recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
-                }
-                
-                outfile.close();
-                response->success = true;
-                response->message = "轨迹已停止、保存至 " + filename + " 并清空 (共 " + 
-                                    std::to_string(pose_count) + " 个位姿)";
+                response->success = false;
+                response->message = "轨迹保存服务调用超时";
+                RCLCPP_ERROR(this->get_logger(), "轨迹保存服务调用超时");
             }
         }
         else
