@@ -394,7 +394,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     // source = 模板点云 (glass_1.csv)
     // target = 实际点云 (合并的左右点云，仅XYZ)
     // 配准后得到：模板 → 实际 的变换矩阵
-    RCLCPP_INFO(node_->get_logger(), "  [2/4] 调用NICP进行点云配准...");
+    RCLCPP_INFO(node_->get_logger(), "  [2/5] 调用NICP进行点云配准...");
     RCLCPP_INFO(node_->get_logger(), "    source(模板): %s", template_cloud.c_str());
     RCLCPP_INFO(node_->get_logger(), "    target(实际XYZ): %s", actual_cloud_xyz.c_str());
     
@@ -435,7 +435,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤3: 调用transform_trajectory转换基准轨迹 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [3/4] 调用transform_trajectory转换轨迹...");
+    RCLCPP_INFO(node_->get_logger(), "  [3/5] 调用transform_trajectory转换轨迹...");
     
     if (!std::filesystem::exists(base_trajectory)) {
         RCLCPP_ERROR(node_->get_logger(), "基准轨迹文件不存在: %s", base_trajectory.c_str());
@@ -460,7 +460,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [4/4] 读取轨迹并转换为Pose数组...");
+    RCLCPP_INFO(node_->get_logger(), "  [4/5] 读取轨迹并转换为Pose数组...");
     
     std::ifstream traj_file(transformed_trajectory);
     if (!traj_file.is_open()) {
@@ -535,13 +535,30 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // 保留关键中间文件用于调试
-    RCLCPP_INFO(node_->get_logger(), "  ✓ 关键中间文件已保存到: %s", session_dir.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 合并点云(XYZ): %s", actual_cloud_xyz.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 转换矩阵: %s", transform_matrix_file.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    - 转换后轨迹: %s", transformed_trajectory.c_str());
-    
     // 输出降采样点云供持续发布
     downsampled_cloud_out = downsampled_cloud;
+    
+    // ========== 步骤5: 删除所有中间文件 ==========
+    RCLCPP_INFO(node_->get_logger(), "  [5/5] 清理临时文件...");
+    
+    try {
+        // 删除整个会话目录及其所有内容
+        if (std::filesystem::exists(session_dir)) {
+            std::filesystem::remove_all(session_dir);
+            RCLCPP_INFO(node_->get_logger(), "    ✓ 已删除临时目录: %s", session_dir.c_str());
+        }
+        
+        // 同时清理NICP的outcomes目录中的矩阵文件
+        std::string outcomes_matrix = nicp_dir + "/outcomes/glass_transform_matrix.txt";
+        if (std::filesystem::exists(outcomes_matrix)) {
+            std::filesystem::remove(outcomes_matrix);
+            RCLCPP_INFO(node_->get_logger(), "    ✓ 已删除NICP输出文件: %s", outcomes_matrix.c_str());
+        }
+        
+    } catch (const std::filesystem::filesystem_error& e) {
+        RCLCPP_WARN(node_->get_logger(), "清理临时文件时出错: %s", e.what());
+        // 不影响主流程，继续返回成功
+    }
     
     return true;
 }
