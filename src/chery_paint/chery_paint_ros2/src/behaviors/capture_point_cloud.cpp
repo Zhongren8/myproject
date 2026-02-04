@@ -32,27 +32,16 @@ BT::PortsList CapturePointCloud::providedPorts()
 
 void CapturePointCloud::pointCloudCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
 {
-    // 订阅者是临时创建的，收到的第一个消息必然是最新的，直接接受
     if (!point_cloud_received_)
     {
-        // 使用固定的坐标系名称
         std::string source_frame = "mechmind_camera";
         
-        RCLCPP_INFO(node_->get_logger(), 
-                   "[%s] 接收到新点云数据: %d 个点 (%.2f KB), 转换坐标系: %s -> base_link", 
-                   this->name().c_str(),
-                   msg->width * msg->height,
-                   msg->data.size() / 1024.0,
-                   source_frame.c_str());
-        
-        // 尝试将点云转换到 base_link 坐标系
         sensor_msgs::msg::PointCloud2 transformed_cloud;
         try
         {
-            // 循环尝试获取新鲜的TF变换（最多2秒）
             auto start_time = std::chrono::steady_clock::now();
             const double timeout_seconds = 2.0;
-            const double freshness_threshold = 0.5;  // TF时间戳新鲜度阈值（秒）
+            const double freshness_threshold = 0.5;
             bool tf_found = false;
             geometry_msgs::msg::TransformStamped transform;
             
@@ -64,70 +53,49 @@ void CapturePointCloud::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
                 if (elapsed_seconds > timeout_seconds)
                 {
                     RCLCPP_ERROR(node_->get_logger(), 
-                               "[%s] 在%d秒内未能获取到新鲜的TF变换（时间戳要求≤%.1f秒）", 
-                               this->name().c_str(),
-                               (int)timeout_seconds,
-                               freshness_threshold);
-                    tf_acquisition_failed_ = true;  // 标记TF获取失败
+                               "[%s] TF变换获取超时", 
+                               this->name().c_str());
+                    tf_acquisition_failed_ = true;
                     return;
                 }
                 
-                // 尝试获取TF变换
                 if (tf_buffer_->canTransform("base_link", source_frame, 
                                             msg->header.stamp, rclcpp::Duration::from_seconds(0.5)))
                 {
                     transform = tf_buffer_->lookupTransform("base_link", source_frame, 
                                                            msg->header.stamp);
                     
-                    // 检查TF时间戳的新鲜度
                     auto current_time = node_->now();
                     auto tf_time = rclcpp::Time(transform.header.stamp);
                     auto tf_time_diff = (current_time - tf_time).seconds();
                     
                     if (tf_time_diff <= freshness_threshold)
                     {
-                        // TF时间戳符合要求，跳出循环
                         tf_found = true;
-                        RCLCPP_INFO(node_->get_logger(), 
-                                   "[%s] ✓ 获取到新鲜的TF变换（时间戳：%.3f秒前）", 
-                                   this->name().c_str(),
-                                   tf_time_diff);
                     }
                     else
                     {
-                        RCLCPP_DEBUG(node_->get_logger(), 
-                                    "[%s] TF时间戳过旧（%.3f秒前），继续等待更新...", 
-                                    this->name().c_str(),
-                                    tf_time_diff);
-                        // 短暂延时后继续下一次尝试
                         std::this_thread::sleep_for(std::chrono::milliseconds(50));
                     }
                 }
                 else
                 {
-                    // TF暂时不可用，短暂延时后继续尝试
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
             }
             
-            // 使用获取到的新鲜TF进行坐标变换
             tf2::doTransform(*msg, transformed_cloud, transform);
             
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[%s] ✓ 点云已转换到 base_link 坐标系", 
-                       this->name().c_str());
-            
-            // 保存转换后的点云
             latest_point_cloud_ = std::make_shared<sensor_msgs::msg::PointCloud2>(transformed_cloud);
             point_cloud_received_ = true;
         }
         catch (const tf2::TransformException &ex)
         {
             RCLCPP_ERROR(node_->get_logger(), 
-                       "[%s] TF变换失败: %s，点云采集失败", 
+                       "[%s] TF变换失败: %s", 
                        this->name().c_str(),
                        ex.what());
-            tf_acquisition_failed_ = true;  // 标记TF获取失败
+            tf_acquisition_failed_ = true;
         }
     }
 }
@@ -159,7 +127,7 @@ BT::NodeStatus CapturePointCloud::onStart()
     tf_acquisition_failed_ = false;
     latest_point_cloud_.reset();
 
-    RCLCPP_INFO(node_->get_logger(), "[%s] 开始获取点云...", this->name().c_str());
+    RCLCPP_INFO(node_->get_logger(), "[%s] 开始", this->name().c_str());
 
     // 创建点云订阅者
     point_cloud_sub_ = node_->create_subscription<sensor_msgs::msg::PointCloud2>(
@@ -182,8 +150,6 @@ BT::NodeStatus CapturePointCloud::onStart()
 
     // 发送拍照请求
     auto request = std::make_shared<mecheye_ros_interface::srv::CaptureTexturedPointCloud::Request>();
-    
-    RCLCPP_INFO(node_->get_logger(), "[%s] 请求相机拍照...", this->name().c_str());
     
     future_result_ = capture_client_->async_send_request(request).future.share();
     service_request_time_ = std::chrono::steady_clock::now();
@@ -229,10 +195,6 @@ BT::NodeStatus CapturePointCloud::onRunning()
                             response->error_description.c_str());
                 return BT::NodeStatus::FAILURE;
             }
-
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[%s] 相机拍照成功，等待点云数据...", 
-                       this->name().c_str());
         }
         
         // 继续等待服务响应
@@ -277,11 +239,7 @@ BT::NodeStatus CapturePointCloud::onRunning()
         // 发布降采样点云
         downsampled_cloud_pub_->publish(*downsampled_cloud);
         
-        RCLCPP_INFO(node_->get_logger(), 
-                   "[%s] ✓ 点云获取成功 (原始: %zu 点, 降采样: %zu 点, 已发布到 down_sampled_point_cloud)", 
-                   this->name().c_str(),
-                   original_point_count,
-                   downsampled_point_count);
+        RCLCPP_INFO(node_->get_logger(), "[%s] 完成", this->name().c_str());
         
         return BT::NodeStatus::SUCCESS;
     }

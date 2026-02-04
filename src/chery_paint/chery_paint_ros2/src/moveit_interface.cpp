@@ -11,32 +11,24 @@ MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string
     // 初始化 MoveGroupInterface
     move_group_ = std::make_shared<moveit::planning_interface::MoveGroupInterface>(node_, group_name_);
 
-    RCLCPP_INFO(node_->get_logger(), "MoveItInterface 初始化完成，规划组: %s", group_name_.c_str());
-
     // 等待CurrentStateMonitor就绪（最多等待5秒）
-    RCLCPP_INFO(node_->get_logger(), "等待机器人状态监控器就绪...");
     auto start_time = std::chrono::steady_clock::now();
     bool state_received = false;
     
     while (!state_received &&
            std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time).count() < 5.0)
     {
-        // 使用短超时（1秒）快速检查状态
         auto state = move_group_->getCurrentState(1.0);
         if (state) {
             state_received = true;
-            RCLCPP_INFO(node_->get_logger(), "✓ 机器人状态监控器就绪");
             break;
         }
-        
-        RCLCPP_WARN_THROTTLE(node_->get_logger(), *node_->get_clock(), 1000,
-                             "等待joint_states数据...");
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     if (!state_received)
     {
-        RCLCPP_ERROR(node_->get_logger(), "✗ 无法获取机器人状态，请检查joint_states话题");
+        RCLCPP_ERROR(node_->get_logger(), "✗ 无法获取机器人状态");
     }
 
     // 配置避障参数
@@ -44,6 +36,8 @@ MoveItInterface::MoveItInterface(rclcpp::Node::SharedPtr node, const std::string
 
     // 获取当前障碍物（刷新规划场景）
     refreshPlanningScene();
+    
+    RCLCPP_INFO(node_->get_logger(), "MoveIt接口已初始化，规划组: %s", group_name_.c_str());
 }
 
 bool MoveItInterface::moveToJointPosition(
@@ -77,12 +71,11 @@ bool MoveItInterface::moveToJointPosition(
 
     if (result == moveit::core::MoveItErrorCode::SUCCESS)
     {
-        RCLCPP_INFO(node_->get_logger(), "✓ 关节运动执行成功");
         return true;
     }
     else
     {
-        RCLCPP_ERROR(node_->get_logger(), "✗ 关节运动执行失败，错误码: %d", result.val);
+        RCLCPP_ERROR(node_->get_logger(), "✗ 关节运动失败，错误码: %d", result.val);
         return false;
     }
 }
@@ -106,8 +99,6 @@ double MoveItInterface::computeCartesianPath(
     double fraction = move_group_->computeCartesianPath(
         waypoints, eef_step, jump_threshold, trajectory, true);
 
-    RCLCPP_INFO(node_->get_logger(), "笛卡尔路径规划完成度: %.1f%%", fraction * 100.0);
-
     return fraction;
 }
 
@@ -116,12 +107,10 @@ bool MoveItInterface::executeTrajectory(const moveit_msgs::msg::RobotTrajectory 
     moveit::planning_interface::MoveGroupInterface::Plan plan;
     plan.trajectory_ = trajectory;
 
-    RCLCPP_INFO(node_->get_logger(), "开始执行轨迹...");
     auto result = move_group_->execute(plan);
 
     if (result == moveit::core::MoveItErrorCode::SUCCESS)
     {
-        RCLCPP_INFO(node_->get_logger(), "✓ 轨迹执行成功");
         return true;
     }
     else
@@ -137,90 +126,15 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     moveit_msgs::msg::RobotTrajectory &trajectory,
     int smooth_window)
 {
-    RCLCPP_INFO(node_->get_logger(), "开始规划笛卡尔轨迹（共%zu个点，期望速度%.3fm/s）...",
-                waypoints.size(), desired_cart_vel);
-
-    // 打印当前末端执行器
-    std::string ee_link = move_group_->getEndEffectorLink();
-    RCLCPP_INFO(node_->get_logger(), "当前末端执行器: %s", ee_link.c_str());
-    
-    // 打印第一个waypoint用于调试
-    if (!waypoints.empty()) {
-        const auto& first = waypoints[0];
-        RCLCPP_INFO(node_->get_logger(), "第1个waypoint: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
-                    first.position.x, first.position.y, first.position.z,
-                    first.orientation.x, first.orientation.y, first.orientation.z, first.orientation.w);
-    }
-
-    // 使用当前缓存的状态作为起始状态（与 trajectory_following.cpp 一致）
+    // 使用当前缓存的状态作为起始状态
     move_group_->setStartStateToCurrentState();
 
     double fraction = move_group_->computeCartesianPath(
         waypoints, 0.01, 0.0, trajectory, true);
-
-    RCLCPP_INFO(node_->get_logger(), "笛卡尔规划完成度: %.1f%% (计算出%zu个点)",
-                fraction * 100.0, trajectory.joint_trajectory.points.size());
     
-    // 如果失败，打印大概在哪个waypoint失败
+    // 如果规划失败
     if (fraction < 0.9) {
-        size_t failed_index = static_cast<size_t>(fraction * waypoints.size());
-        if (failed_index < waypoints.size()) {
-            const auto& failed = waypoints[failed_index];
-            RCLCPP_ERROR(node_->get_logger(), "大约在第%zu个waypoint失败: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
-                        failed_index, 
-                        failed.position.x, failed.position.y, failed.position.z,
-                        failed.orientation.x, failed.orientation.y, failed.orientation.z, failed.orientation.w);
-            
-            // 打印前后几个点用于对比
-            if (failed_index > 0) {
-                const auto& prev = waypoints[failed_index - 1];
-                RCLCPP_INFO(node_->get_logger(), "  上一个成功点[%zu]: pos[%.3f, %.3f, %.3f] quat[%.3f, %.3f, %.3f, %.3f]",
-                           failed_index - 1,
-                           prev.position.x, prev.position.y, prev.position.z,
-                           prev.orientation.x, prev.orientation.y, prev.orientation.z, prev.orientation.w);
-                
-                // 计算位置变化
-                double dx = failed.position.x - prev.position.x;
-                double dy = failed.position.y - prev.position.y;
-                double dz = failed.position.z - prev.position.z;
-                double dist = sqrt(dx*dx + dy*dy + dz*dz);
-                RCLCPP_INFO(node_->get_logger(), "  位置变化: [%.4f, %.4f, %.4f] 距离=%.4f m", dx, dy, dz, dist);
-            }
-            
-            // 尝试单独测试失败点的IK
-            RCLCPP_INFO(node_->get_logger(), "  尝试单独求解失败点的IK...");
-            auto robot_model = move_group_->getRobotModel();
-            auto joint_model_group = robot_model->getJointModelGroup(group_name_);
-            moveit::core::RobotState test_state(robot_model);
-            test_state.setToDefaultValues();
-            
-            // 尝试IK求解
-            bool ik_success = test_state.setFromIK(
-                joint_model_group,
-                failed,
-                move_group_->getEndEffectorLink(),
-                5.0  // 超时5秒
-            );
-            
-            if (ik_success) {
-                RCLCPP_WARN(node_->get_logger(), "  ⚠ IK可以求解，但在笛卡尔路径规划中失败（可能是路径连续性问题）");
-                
-                // 打印求解的关节角度
-                std::vector<double> joint_values;
-                test_state.copyJointGroupPositions(joint_model_group, joint_values);
-                std::stringstream ss;
-                ss << "  IK解的关节角度: [";
-                for (size_t i = 0; i < joint_values.size(); ++i) {
-                    ss << (joint_values[i] * 180.0 / M_PI);
-                    if (i < joint_values.size() - 1) ss << "°, ";
-                }
-                ss << "°]";
-                RCLCPP_INFO(node_->get_logger(), "%s", ss.str().c_str());
-            } else {
-                RCLCPP_ERROR(node_->get_logger(), "  ✗ IK无解（位置/姿态超出机械臂工作空间或关节限位）");
-            }
-        }
-        RCLCPP_ERROR(node_->get_logger(), "规划失败，完成度不足90%%");
+        RCLCPP_ERROR(node_->get_logger(), "笛卡尔路径规划失败，完成度: %.1f%%", fraction * 100.0);
         return false;
     }
 
@@ -261,8 +175,6 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
     }
 
     double total_dist = cumulative_dist.back();
-
-    RCLCPP_INFO(node_->get_logger(), "笛卡尔总距离: %.3fm", total_dist);
 
     // 计算曲率
     std::vector<double> curvature;
@@ -328,7 +240,6 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
 
     // 统计
     double max_vel = *std::max_element(smoothed_velocities.begin(), smoothed_velocities.end());
-    double min_vel = *std::min_element(smoothed_velocities.begin(), smoothed_velocities.end());
     double avg_vel = std::accumulate(smoothed_velocities.begin(), smoothed_velocities.end(), 0.0) / smoothed_velocities.size();
 
     int significant_turns = 0;
@@ -340,11 +251,10 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
         }
     }
 
-    RCLCPP_INFO(node_->get_logger(), "速度调制完成 - 平均: %.3fm/s, 最大: %.3fm/s, 最小: %.4fm/s",
-                avg_vel, max_vel, min_vel);
-    RCLCPP_INFO(node_->get_logger(), "总时长: %.2f秒，转弯数: %d", time_stamps.back(), significant_turns);
+    RCLCPP_INFO(node_->get_logger(), "✓ 轨迹规划完成 (%.2fs, %zu点, %.3fm/s)", 
+                rt.getDuration(), rt.getWayPointCount(), avg_vel);
 
-    // 重新计算关节速度和加速度
+    rt.getRobotTrajectoryMsg(trajectory);
     const moveit::core::JointModelGroup *jmg = rt.getGroup();
     size_t joint_count = jmg->getVariableCount();
 
@@ -394,8 +304,6 @@ bool MoveItInterface::planCartesianTrajectoryWithVelocityModulation(
         }
     }
 
-    RCLCPP_INFO(node_->get_logger(), "✓ 平滑变速轨迹规划完成，时长: %.2f秒", rt.getDuration());
-
     rt.getRobotTrajectoryMsg(trajectory);
     return true;
 }
@@ -414,55 +322,17 @@ void MoveItInterface::updateCurrentState()
 void MoveItInterface::configureCollisionAvoidance()
 {
     // 启用碰撞检测
-    move_group_->setPlanningTime(10.0); // 增加规划时间以便找到避障路径
-
-    // 设置允许重新规划
+    move_group_->setPlanningTime(10.0);
     move_group_->allowReplanning(true);
-
-    // 设置规划尝试次数
     move_group_->setNumPlanningAttempts(10);
-
-    // 设置目标位置容差（适当放宽以便更容易找到避障路径）
-    move_group_->setGoalPositionTolerance(0.001);   // 1mm
-    move_group_->setGoalOrientationTolerance(0.01); // ~0.57度
-    
-    // 设置关节容差（放宽以避免轨迹执行后状态偏差问题）
-    move_group_->setGoalJointTolerance(0.05);  // 0.05弧度 (~2.86度)
-
-    // 设置工作空间边界（根据实际机器人工作空间调整）
+    move_group_->setGoalPositionTolerance(0.001);
+    move_group_->setGoalOrientationTolerance(0.01);
+    move_group_->setGoalJointTolerance(0.05);
     move_group_->setWorkspace(-2.0, -2.0, -2.0, 2.0, 2.0, 2.0);
-
-    RCLCPP_INFO(node_->get_logger(), "✓ 避障参数配置完成");
-    RCLCPP_INFO(node_->get_logger(), "  - 规划时间: %.1fs", 10.0);
-    RCLCPP_INFO(node_->get_logger(), "  - 规划尝试次数: %d", 10);
-    RCLCPP_INFO(node_->get_logger(), "  - 位置容差: 1mm");
-    RCLCPP_INFO(node_->get_logger(), "  - 姿态容差: 0.01rad");
-    RCLCPP_INFO(node_->get_logger(), "  - 关节容差: 0.05rad (~2.86°)");
 }
 
 void MoveItInterface::refreshPlanningScene()
 {
-    // 获取当前场景中的所有障碍物
+    // 获取当前场景中的所有障碍物（静默刷新，不输出日志）
     auto known_objects = planning_scene_interface_.getKnownObjectNames();
-
-    if (known_objects.empty())
-    {
-        RCLCPP_INFO(node_->get_logger(), "当前场景中没有障碍物");
-    }
-    else
-    {
-        RCLCPP_INFO(node_->get_logger(), "检测到 %zu 个障碍物:", known_objects.size());
-        for (const auto &obj_name : known_objects)
-        {
-            RCLCPP_INFO(node_->get_logger(), "  - %s", obj_name.c_str());
-        }
-
-        // 获取障碍物详细信息
-        auto objects = planning_scene_interface_.getObjects(known_objects);
-        for (const auto &[name, obj] : objects)
-        {
-            RCLCPP_INFO(node_->get_logger(), "    位置: [%.3f, %.3f, %.3f]",
-                        obj.pose.position.x, obj.pose.position.y, obj.pose.position.z);
-        }
-    }
 }

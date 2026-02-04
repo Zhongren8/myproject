@@ -26,12 +26,8 @@ GetPaintTrajectory::GetPaintTrajectory(
     , node_(node)
     , service_timeout_(5.0)
 {
-    // 创建服务客户端
     client_ = node_->create_client<chery_paint_msg::srv::GetPaintTrajectory>(
         "get_paint_trajectory");
-    
-    RCLCPP_INFO(node_->get_logger(), 
-               "[GetPaintTrajectory] 行为节点已初始化");
 }
 
 BT::PortsList GetPaintTrajectory::providedPorts()
@@ -61,13 +57,13 @@ BT::NodeStatus GetPaintTrajectory::onStart()
     }
     
     RCLCPP_INFO(node_->get_logger(), 
-               "[GetPaintTrajectory] 请求轨迹: %s (超时: %.1fs)",
-               trajectory_name_.c_str(), service_timeout_);
+               "[GetPaintTrajectory] 开始 (trajectory: %s)",
+               trajectory_name_.c_str());
     
     // 检查服务是否可用
     if (!client_->wait_for_service(std::chrono::duration<double>(1.0))) {
         RCLCPP_WARN(node_->get_logger(), 
-                   "[GetPaintTrajectory] 轨迹服务不可用，等待中...");
+                   "[GetPaintTrajectory] 轨迹服务不可用");
     }
     
     // 创建请求
@@ -100,21 +96,16 @@ BT::NodeStatus GetPaintTrajectory::onRunning()
             auto response = future_result_.get();
             
             if (response->success) {
-                RCLCPP_INFO(node_->get_logger(), 
-                           "[GetPaintTrajectory] ✓ %s", 
-                           response->message.c_str());
-                
-                // 将轨迹存入黑板
                 setOutput("waypoints", response->waypoints);
                 
                 RCLCPP_INFO(node_->get_logger(), 
-                           "[GetPaintTrajectory] 已将 %zu 个点存入黑板",
+                           "[GetPaintTrajectory] 完成 (%zu个点)",
                            response->waypoints.size());
                 
                 return BT::NodeStatus::SUCCESS;
             } else {
                 RCLCPP_ERROR(node_->get_logger(), 
-                            "[GetPaintTrajectory] ✗ %s", 
+                            "[GetPaintTrajectory] 失败: %s", 
                             response->message.c_str());
                 return BT::NodeStatus::FAILURE;
             }

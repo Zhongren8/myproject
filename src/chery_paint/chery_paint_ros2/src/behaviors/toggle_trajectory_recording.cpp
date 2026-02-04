@@ -25,12 +25,8 @@ ToggleTrajectoryRecording::ToggleTrajectoryRecording(
     , node_(node)
     , service_timeout_(5.0)
 {
-    // 创建服务客户端
     client_ = node_->create_client<chery_paint_msg::srv::SendCommand>(
         "trajectory_control");
-    
-    RCLCPP_INFO(node_->get_logger(), 
-               "[ToggleTrajectoryRecording] 行为节点已初始化");
 }
 
 BT::PortsList ToggleTrajectoryRecording::providedPorts()
@@ -69,13 +65,13 @@ BT::NodeStatus ToggleTrajectoryRecording::onStart()
     }
     
     RCLCPP_INFO(node_->get_logger(), 
-               "[ToggleTrajectoryRecording] 发送命令: %s (超时: %.1fs)",
-               command_.c_str(), service_timeout_);
+               "[ToggleTrajectoryRecording] 开始 (command: %s)",
+               command_.c_str());
     
     // 检查服务是否可用
     if (!client_->wait_for_service(std::chrono::duration<double>(service_timeout_))) {
         RCLCPP_WARN(node_->get_logger(), 
-                   "[ToggleTrajectoryRecording] 轨迹控制服务不可用，等待中...");
+                   "[ToggleTrajectoryRecording] 服务不可用");
     }
     
     // 创建请求
@@ -109,12 +105,11 @@ BT::NodeStatus ToggleTrajectoryRecording::onRunning()
             
             if (response->success) {
                 RCLCPP_INFO(node_->get_logger(), 
-                           "[ToggleTrajectoryRecording] ✓ %s", 
-                           response->message.c_str());
+                           "[ToggleTrajectoryRecording] 完成");
                 return BT::NodeStatus::SUCCESS;
             } else {
                 RCLCPP_ERROR(node_->get_logger(), 
-                            "[ToggleTrajectoryRecording] ✗ %s", 
+                            "[ToggleTrajectoryRecording] 失败: %s", 
                             response->message.c_str());
                 return BT::NodeStatus::FAILURE;
             }

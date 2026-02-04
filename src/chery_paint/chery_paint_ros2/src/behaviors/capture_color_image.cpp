@@ -26,18 +26,8 @@ BT::PortsList CaptureColorImage::providedPorts()
 
 void CaptureColorImage::colorImageCallback(const sensor_msgs::msg::Image::SharedPtr msg)
 {
-    // 订阅者是临时创建的，收到的第一个消息必然是最新的，直接接受
     if (!image_received_)
     {
-        RCLCPP_INFO(node_->get_logger(), 
-                   "[%s] 接收到新彩色图像: %dx%d, 编码: %s (%.2f KB)", 
-                   this->name().c_str(),
-                   msg->width,
-                   msg->height,
-                   msg->encoding.c_str(),
-                   msg->data.size() / 1024.0);
-        
-        // 保存图像
         latest_image_ = msg;
         image_received_ = true;
     }
@@ -58,7 +48,7 @@ BT::NodeStatus CaptureColorImage::onStart()
     service_called_ = false;
     latest_image_.reset();
 
-    RCLCPP_INFO(node_->get_logger(), "[%s] 开始获取彩色图像...", this->name().c_str());
+    RCLCPP_INFO(node_->get_logger(), "[%s] 开始", this->name().c_str());
 
     // 创建图像订阅者
     image_sub_ = node_->create_subscription<sensor_msgs::msg::Image>(
@@ -81,8 +71,6 @@ BT::NodeStatus CaptureColorImage::onStart()
 
     // 发送拍照请求
     auto request = std::make_shared<mecheye_ros_interface::srv::CaptureColorImage::Request>();
-    
-    RCLCPP_INFO(node_->get_logger(), "[%s] 请求相机拍照...", this->name().c_str());
     
     future_result_ = capture_client_->async_send_request(request).future.share();
     service_request_time_ = std::chrono::steady_clock::now();
@@ -119,10 +107,6 @@ BT::NodeStatus CaptureColorImage::onRunning()
                             response->error_description.c_str());
                 return BT::NodeStatus::FAILURE;
             }
-
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[%s] 相机拍照成功，等待图像数据...", 
-                       this->name().c_str());
         }
         
         // 继续等待服务响应
@@ -132,13 +116,8 @@ BT::NodeStatus CaptureColorImage::onRunning()
     // 检查是否已接收到图像
     if (image_received_ && latest_image_)
     {
-        // 输出图像到黑板
         setOutput("color_image", latest_image_);
-        
-        RCLCPP_INFO(node_->get_logger(), 
-                   "[%s] ✓ 彩色图像获取成功", 
-                   this->name().c_str());
-        
+        RCLCPP_INFO(node_->get_logger(), "[%s] 完成", this->name().c_str());
         return BT::NodeStatus::SUCCESS;
     }
 

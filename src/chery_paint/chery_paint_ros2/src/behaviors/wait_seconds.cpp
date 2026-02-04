@@ -21,13 +21,6 @@ BT::NodeStatus DelayAction::onStart()
 {
     delay_seconds_ = getInput<double>("delay_seconds").value_or(1.0);
     start_time_ = std::chrono::steady_clock::now();
-
-    auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
-    if (node)
-    {
-        RCLCPP_INFO(node->get_logger(), "[%s] 开始延时 %.1f秒", name().c_str(), delay_seconds_);
-    }
-
     return BT::NodeStatus::RUNNING;
 }
 
@@ -38,11 +31,6 @@ BT::NodeStatus DelayAction::onRunning()
 
     if (elapsed_seconds >= delay_seconds_)
     {
-        auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
-        if (node)
-        {
-            RCLCPP_INFO(node->get_logger(), "[%s] 延时完成", name().c_str());
-        }
         return BT::NodeStatus::SUCCESS;
     }
 
@@ -51,9 +39,4 @@ BT::NodeStatus DelayAction::onRunning()
 
 void DelayAction::onHalted()
 {
-    auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
-    if (node)
-    {
-        RCLCPP_WARN(node->get_logger(), "[%s] 延时被中止", name().c_str());
-    }
 }

@@ -30,7 +30,6 @@ BT::PortsList ReadPaintTrajectoryFromFile::providedPorts()
 
 BT::NodeStatus ReadPaintTrajectoryFromFile::tick()
 {
-    // 获取文件路径
     auto file_path = getInput<std::string>("file_path");
     if (!file_path)
     {
@@ -41,9 +40,8 @@ BT::NodeStatus ReadPaintTrajectoryFromFile::tick()
 
     std::string path = file_path.value();
     RCLCPP_INFO(node_->get_logger(), 
-               "[ReadPaintTrajectoryFromFile] 从文件读取轨迹: %s", path.c_str());
+               "[ReadPaintTrajectoryFromFile] 开始 (file: %s)", path.c_str());
 
-    // 读取轨迹
     std::vector<geometry_msgs::msg::Pose> waypoints;
     if (!readTrajectoryFromYAML(path, waypoints))
     {
@@ -59,30 +57,11 @@ BT::NodeStatus ReadPaintTrajectoryFromFile::tick()
         return BT::NodeStatus::FAILURE;
     }
 
-    // 输出到黑板
     setOutput("waypoints", waypoints);
 
     RCLCPP_INFO(node_->get_logger(), 
-               "[ReadPaintTrajectoryFromFile] ✓ 成功读取 %zu 个轨迹点", 
+               "[ReadPaintTrajectoryFromFile] 完成 (%zu个点)", 
                waypoints.size());
-    
-    // 打印前3个和后3个点用于验证
-    if (waypoints.size() >= 3) {
-        RCLCPP_INFO(node_->get_logger(), "  前3个轨迹点:");
-        for (int i = 0; i < 3 && i < static_cast<int>(waypoints.size()); i++) {
-            RCLCPP_INFO(node_->get_logger(), "    [%d] pos=(%.3f, %.3f, %.3f)", 
-                       i, waypoints[i].position.x, 
-                       waypoints[i].position.y, 
-                       waypoints[i].position.z);
-        }
-        RCLCPP_INFO(node_->get_logger(), "  后3个轨迹点:");
-        for (size_t i = waypoints.size() - 3; i < waypoints.size(); i++) {
-            RCLCPP_INFO(node_->get_logger(), "    [%zu] pos=(%.3f, %.3f, %.3f)", 
-                       i, waypoints[i].position.x, 
-                       waypoints[i].position.y, 
-                       waypoints[i].position.z);
-        }
-    }
 
     return BT::NodeStatus::SUCCESS;
 }

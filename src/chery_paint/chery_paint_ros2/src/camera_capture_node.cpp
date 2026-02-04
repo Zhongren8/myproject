@@ -36,12 +36,12 @@ public:
         // 计算最小间隔时间（毫秒）
         min_interval_ms_ = static_cast<int>(1000.0 / max_rate_);
         
-        RCLCPP_INFO(this->get_logger(), "Camera Capture Node initialized");
-        RCLCPP_INFO(this->get_logger(), "Max capture rate: %.1f Hz (min interval: %d ms)", max_rate_, min_interval_ms_);
-        RCLCPP_INFO(this->get_logger(), "Camera user set: %s", camera_user_set_.c_str());
-        RCLCPP_INFO(this->get_logger(), "Enable color: %s", enable_color_ ? "true" : "false");
-        RCLCPP_INFO(this->get_logger(), "Enable depth: %s", enable_depth_ ? "true" : "false");
-        RCLCPP_INFO(this->get_logger(), "Enable point_cloud: %s", enable_point_cloud_ ? "true" : "false");
+        RCLCPP_INFO(this->get_logger(), "相机采集节点已启动");
+        RCLCPP_INFO(this->get_logger(), "  最大频率: %.1f Hz, 参数组: %s", max_rate_, camera_user_set_.c_str());
+        RCLCPP_INFO(this->get_logger(), "  启用: color=%s, depth=%s, point_cloud=%s", 
+                   enable_color_ ? "true" : "false", 
+                   enable_depth_ ? "true" : "false",
+                   enable_point_cloud_ ? "true" : "false");
         
         // 创建设置用户参数组服务客户端
         client_set_user_set_ = this->create_client<mecheye_ros_interface::srv::SetCurrentUserSet>(
@@ -70,19 +70,14 @@ public:
         }
         
         // 等待服务可用
-        RCLCPP_INFO(this->get_logger(), "Waiting for camera services...");
         waitForServices();
         
-        RCLCPP_INFO(this->get_logger(), "Starting blocking capture loop...");
+        RCLCPP_INFO(this->get_logger(), "✓ 开始循环采集");
     }
     
     void run()
     {
         using namespace std::chrono;
-        
-        RCLCPP_INFO(this->get_logger(), "========================================");
-        RCLCPP_INFO(this->get_logger(), "Camera capture loop started");
-        RCLCPP_INFO(this->get_logger(), "========================================");
         
         while (rclcpp::ok()) {
             auto start_time = steady_clock::now();
@@ -91,13 +86,6 @@ public:
             captureBlocking();
             
             capture_count_++;
-            
-            // 计算已用时间
-            auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start_time).count();
-            
-            // 输出周期统计信息
-            RCLCPP_INFO(this->get_logger(), "[Frame %ld] Capture cycle completed in %ld ms", 
-                       capture_count_, elapsed);
             
             // 限制最高频率：如果调用时间短于最小间隔，则sleep补足
             if (elapsed < min_interval_ms_) {
@@ -116,31 +104,18 @@ private:
     {
         using namespace std::chrono_literals;
         
-        RCLCPP_INFO(this->get_logger(), "========================================");
-        RCLCPP_INFO(this->get_logger(), "Setting camera user set to: %s", camera_user_set_.c_str());
-        RCLCPP_INFO(this->get_logger(), "========================================");
-        
         // 等待服务可用（无限等待，定期输出状态）
-        RCLCPP_INFO(this->get_logger(), "Waiting for /set_current_user_set service...");
-        int wait_count = 0;
         while (!client_set_user_set_->wait_for_service(1s)) {
             if (!rclcpp::ok()) {
-                RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
                 return false;
             }
-            wait_count++;
-            RCLCPP_INFO(this->get_logger(), "Still waiting for /set_current_user_set service... (%d seconds)", wait_count);
         }
-        RCLCPP_INFO(this->get_logger(), "Service /set_current_user_set is ready");
         
         // 创建请求
         auto request = std::make_shared<mecheye_ros_interface::srv::SetCurrentUserSet::Request>();
         request->value = camera_user_set_;
         
         // 发送请求（阻塞式，超时10秒）
-        RCLCPP_INFO(this->get_logger(), "  → Calling /set_current_user_set with value='%s'...", 
-                   camera_user_set_.c_str());
-        
         auto start = std::chrono::steady_clock::now();
         auto result = client_set_user_set_->async_send_request(request);
         
@@ -152,20 +127,14 @@ private:
                 std::chrono::steady_clock::now() - start).count();
             
             if (response->error_code == 0) {
-                RCLCPP_INFO(this->get_logger(), "  ✓ Set user set: SUCCESS (took %ld ms)", elapsed);
-                RCLCPP_INFO(this->get_logger(), "========================================");
                 return true;
             } else {
-                RCLCPP_ERROR(this->get_logger(), "  ✗ Set user set: FAILED [code=%d] %s (took %ld ms)", 
-                            response->error_code, response->error_description.c_str(), elapsed);
-                RCLCPP_ERROR(this->get_logger(), "========================================");
+                RCLCPP_ERROR(this->get_logger(), "✗ 设置参数组失败 [code=%d] %s", 
+                            response->error_code, response->error_description.c_str());
                 return false;
             }
         } else {
-            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - start).count();
-            RCLCPP_ERROR(this->get_logger(), "  ✗ Set user set: TIMEOUT after %ld ms", elapsed);
-            RCLCPP_ERROR(this->get_logger(), "========================================");
+            RCLCPP_ERROR(this->get_logger(), "✗ 设置参数组超时");
             return false;
         }
     }
@@ -176,35 +145,21 @@ private:
         
         if (enable_point_cloud_) {
             while (!client_textured_pcl_->wait_for_service(1s)) {
-                if (!rclcpp::ok()) {
-                    RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
-                    return;
-                }
-                RCLCPP_INFO(this->get_logger(), "Waiting for /capture_textured_point_cloud service...");
+                if (!rclcpp::ok()) return;
             }
         }
         
         if (enable_color_) {
             while (!client_color_->wait_for_service(1s)) {
-                if (!rclcpp::ok()) {
-                    RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
-                    return;
-                }
-                RCLCPP_INFO(this->get_logger(), "Waiting for /capture_color_image service...");
+                if (!rclcpp::ok()) return;
             }
         }
         
         if (enable_depth_) {
             while (!client_depth_->wait_for_service(1s)) {
-                if (!rclcpp::ok()) {
-                    RCLCPP_ERROR(this->get_logger(), "Interrupted while waiting for service");
-                    return;
-                }
-                RCLCPP_INFO(this->get_logger(), "Waiting for /capture_depth_map service...");
+                if (!rclcpp::ok()) return;
             }
         }
-        
-        RCLCPP_INFO(this->get_logger(), "All camera services are ready");
     }
     
     bool captureBlocking()
@@ -226,25 +181,19 @@ private:
             auto request = std::make_shared<mecheye_ros_interface::srv::CaptureTexturedPointCloud::Request>();
             auto result = client_textured_pcl_->async_send_request(request);
             
-            RCLCPP_INFO(this->get_logger(), "  → Calling /capture_textured_point_cloud...");
-            
             if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
                 rclcpp::FutureReturnCode::SUCCESS)
             {
                 auto response = result.get();
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                
                 if (response->error_code == 0) {
-                    RCLCPP_INFO(this->get_logger(), "  ✓ Textured point cloud: SUCCESS (took %ld ms)", elapsed);
                     success_count++;
                 } else {
-                    RCLCPP_ERROR(this->get_logger(), "  ✗ Textured point cloud: FAILED [code=%d] %s (took %ld ms)", 
-                                response->error_code, response->error_description.c_str(), elapsed);
+                    RCLCPP_ERROR(this->get_logger(), "✗ 点云采集失败 [code=%d] %s", 
+                                response->error_code, response->error_description.c_str());
                     all_success = false;
                 }
             } else {
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                RCLCPP_ERROR(this->get_logger(), "  ✗ Textured point cloud: TIMEOUT after %ld ms", elapsed);
+                RCLCPP_ERROR(this->get_logger(), "✗ 点云采集超时");
                 all_success = false;
             }
         }
@@ -257,25 +206,19 @@ private:
             auto request = std::make_shared<mecheye_ros_interface::srv::CaptureColorImage::Request>();
             auto result = client_color_->async_send_request(request);
             
-            RCLCPP_INFO(this->get_logger(), "  → Calling /capture_color_image...");
-            
             if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
                 rclcpp::FutureReturnCode::SUCCESS)
             {
                 auto response = result.get();
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                
                 if (response->error_code == 0) {
-                    RCLCPP_INFO(this->get_logger(), "  ✓ Color image: SUCCESS (took %ld ms)", elapsed);
                     success_count++;
                 } else {
-                    RCLCPP_ERROR(this->get_logger(), "  ✗ Color image: FAILED [code=%d] %s (took %ld ms)", 
-                                response->error_code, response->error_description.c_str(), elapsed);
+                    RCLCPP_ERROR(this->get_logger(), "✗ 图像采集失败 [code=%d] %s", 
+                                response->error_code, response->error_description.c_str());
                     all_success = false;
                 }
             } else {
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                RCLCPP_ERROR(this->get_logger(), "  ✗ Color image: TIMEOUT after %ld ms", elapsed);
+                RCLCPP_ERROR(this->get_logger(), "✗ 图像采集超时");
                 all_success = false;
             }
         }
@@ -288,37 +231,20 @@ private:
             auto request = std::make_shared<mecheye_ros_interface::srv::CaptureDepthMap::Request>();
             auto result = client_depth_->async_send_request(request);
             
-            RCLCPP_INFO(this->get_logger(), "  → Calling /capture_depth_map...");
-            
             if (rclcpp::spin_until_future_complete(this->shared_from_this(), result, 10s) ==
                 rclcpp::FutureReturnCode::SUCCESS)
             {
                 auto response = result.get();
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                
                 if (response->error_code == 0) {
-                    RCLCPP_INFO(this->get_logger(), "  ✓ Depth map: SUCCESS (took %ld ms)", elapsed);
                     success_count++;
                 } else {
-                    RCLCPP_ERROR(this->get_logger(), "  ✗ Depth map: FAILED [code=%d] %s (took %ld ms)", 
-                                response->error_code, response->error_description.c_str(), elapsed);
+                    RCLCPP_ERROR(this->get_logger(), "✗ 深度图采集失败 [code=%d] %s", 
+                                response->error_code, response->error_description.c_str());
                     all_success = false;
                 }
             } else {
-                auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start).count();
-                RCLCPP_ERROR(this->get_logger(), "  ✗ Depth map: TIMEOUT after %ld ms", elapsed);
+                RCLCPP_ERROR(this->get_logger(), "✗ 深度图采集超时");
                 all_success = false;
-            }
-        }
-        
-        // 输出统计信息
-        if (total_count > 0) {
-            if (all_success) {
-                RCLCPP_INFO(this->get_logger(), "  ══ Cycle result: %d/%d services succeeded ══", 
-                            success_count, total_count);
-            } else {
-                RCLCPP_WARN(this->get_logger(), "  ══ Cycle result: %d/%d services succeeded (some failed) ══", 
-                            success_count, total_count);
             }
         }
         

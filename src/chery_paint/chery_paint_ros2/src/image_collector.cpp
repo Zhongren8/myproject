@@ -33,14 +33,9 @@ public:
         int ret = system(mkdir_cmd.c_str());
         (void)ret;  // 避免未使用警告
         
-        RCLCPP_INFO(this->get_logger(), "=== 图像采集工具 ===");
-        RCLCPP_INFO(this->get_logger(), "订阅话题: %s", topic_name_.c_str());
-        RCLCPP_INFO(this->get_logger(), "保存路径: %s", save_path_.c_str());
-        RCLCPP_INFO(this->get_logger(), "");
-        RCLCPP_INFO(this->get_logger(), "操作说明:");
-        RCLCPP_INFO(this->get_logger(), "  按 Enter - 保存当前图像");
-        RCLCPP_INFO(this->get_logger(), "  按 q     - 退出程序");
-        RCLCPP_INFO(this->get_logger(), "=====================");
+        RCLCPP_INFO(this->get_logger(), "图像采集工具已启动");
+        RCLCPP_INFO(this->get_logger(), "  话题: %s, 保存路径: %s", topic_name_.c_str(), save_path_.c_str());
+        RCLCPP_INFO(this->get_logger(), "  按Enter保存, 按q退出");
         
         // 订阅彩色图像话题
         image_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
@@ -48,8 +43,7 @@ public:
             10,
             std::bind(&ImageCollector::imageCallback, this, std::placeholders::_1));
         
-        // 等待第一帧图像
-        RCLCPP_INFO(this->get_logger(), "等待图像数据...");
+
     }
     
     void imageCallback(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -58,8 +52,7 @@ public:
         
         if (!received_first_image_) {
             received_first_image_ = true;
-            RCLCPP_INFO(this->get_logger(), "已接收第一帧图像 (分辨率: %dx%d)", msg->width, msg->height);
-            RCLCPP_INFO(this->get_logger(), "准备就绪，请按 Enter 保存图像...");
+            RCLCPP_INFO(this->get_logger(), "✓ 已接收图像 (%dx%d)", msg->width, msg->height);
         }
     }
     
@@ -99,8 +92,7 @@ public:
             cv::imwrite(filename, cv_ptr->image);
             
             saved_count_++;
-            RCLCPP_INFO(this->get_logger(), "[%d] 已保存: %s (分辨率: %dx%d)", 
-                       saved_count_, filename.c_str(), cv_ptr->image.cols, cv_ptr->image.rows);
+            RCLCPP_INFO(this->get_logger(), "[%d] 已保存: %s", saved_count_, filename.c_str());
             
             return true;
         }
@@ -184,9 +176,7 @@ int main(int argc, char** argv)
             else if (c == 'q' || c == 'Q') {
                 // q键 - 退出
                 running = false;
-                RCLCPP_INFO(node->get_logger(), "");
-                RCLCPP_INFO(node->get_logger(), "退出程序...");
-                RCLCPP_INFO(node->get_logger(), "共保存 %d 张图像", node->getSavedCount());
+                RCLCPP_INFO(node->get_logger(), "退出，共保存 %d 张图像", node->getSavedCount());
             }
         }
         

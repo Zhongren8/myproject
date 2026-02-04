@@ -48,21 +48,17 @@ public:
                        keep_publishing_(true),
                        is_recording_(false)
     {
-        RCLCPP_INFO(this->get_logger(), "场景设置节点启动...");
-
         // 等待 MoveGroup 服务启动
-        RCLCPP_INFO(this->get_logger(), "等待 MoveGroup 服务启动...");
         if (!waitForMoveGroupService())
         {
-            RCLCPP_ERROR(this->get_logger(), "✗ MoveGroup 服务超时，场景设置失败");
+            RCLCPP_ERROR(this->get_logger(), "✗ MoveGroup 服务超时");
             return;
         }
-        RCLCPP_INFO(this->get_logger(), "✓ MoveGroup 服务已就绪");
 
         // 初始化规划场景接口
         planning_scene_interface_ = std::make_shared<moveit::planning_interface::PlanningSceneInterface>();
 
-        // 等待planning scene monitor完全启动（检测话题就绪）
+        // 等待planning scene monitor完全启动
         if (!waitForPlanningSceneMonitor())
         {
             RCLCPP_ERROR(this->get_logger(), "✗ Planning scene monitor 启动超时");
@@ -72,8 +68,6 @@ public:
         // 添加桌面障碍物
         addTableCollisionObject();
 
-        RCLCPP_INFO(this->get_logger(), "✓ 场景设置完成，桌面障碍物已添加");
-
         // 初始化TF监听器
         tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
         tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
@@ -81,7 +75,6 @@ public:
         // 声明并读取记录坐标系参数
         this->declare_parameter("trajectory_record_frame", "ee_link");
         trajectory_record_frame_ = this->get_parameter("trajectory_record_frame").as_string();
-        RCLCPP_INFO(this->get_logger(), "使用轨迹记录坐标系: %s", trajectory_record_frame_.c_str());
 
         // 创建轨迹发布器
         recorded_trajectory_publisher_ = this->create_publisher<nav_msgs::msg::Path>("recorded_trajectory", 10);
@@ -94,12 +87,11 @@ public:
             "trajectory_control",
             std::bind(&SceneTrajectoryNode::handleTrajectoryControl, this,
                       std::placeholders::_1, std::placeholders::_2));
-        RCLCPP_INFO(this->get_logger(), "✓ 轨迹控制服务已创建: ~/trajectory_control");
 
         // 启动位姿发布线程
         pose_thread_ = std::thread(&SceneTrajectoryNode::publishRecordedTrajectoryPose, this);
 
-        RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录发布已启动（初始状态：未记录）");
+        RCLCPP_INFO(this->get_logger(), "场景轨迹节点已启动 (记录坐标系: %s)", trajectory_record_frame_.c_str());
     }
 
     ~SceneTrajectoryNode()
@@ -153,19 +145,13 @@ private:
 
     bool waitForMoveGroupService()
     {
-        // 创建客户端检查 /get_planning_scene 服务
         auto client = this->create_client<moveit_msgs::srv::GetPlanningScene>("/get_planning_scene");
-
-        int timeout_seconds = 30; // 减少到30秒
+        int timeout_seconds = 30;
         for (int i = 0; i < timeout_seconds * 2; ++i)
         {
             if (client->wait_for_service(std::chrono::milliseconds(500)))
             {
                 return true;
-            }
-            if (i % 4 == 0)
-            { // 每2秒打印一次
-                RCLCPP_INFO(this->get_logger(), "等待中... (%d/%d)", i / 2, timeout_seconds);
             }
         }
         return false;
@@ -173,17 +159,12 @@ private:
 
     bool waitForPlanningSceneMonitor()
     {
-        // 等待 /monitored_planning_scene 话题有发布者
-        RCLCPP_INFO(this->get_logger(), "等待 planning scene monitor 启动...");
-
-        int max_attempts = 20; // 最多等10秒
+        int max_attempts = 20;
         for (int i = 0; i < max_attempts; ++i)
         {
             auto topic_info = this->get_publishers_info_by_topic("/monitored_planning_scene");
             if (!topic_info.empty())
             {
-                RCLCPP_INFO(this->get_logger(), "✓ Planning scene monitor 已就绪");
-                // 再等500ms确保稳定
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 return true;
             }
@@ -279,7 +260,7 @@ private:
         
         file.close();
         RCLCPP_INFO(this->get_logger(), 
-                   "✓ 轨迹已保存: %s (%zu个点)", 
+                   "轨迹已保存: %s (%zu个点)", 
                    filename.c_str(), recorded_trajectory_path_.poses.size());
         
         return filename;
@@ -316,7 +297,7 @@ private:
         planning_scene_interface_->applyCollisionObjects(collision_objects);
 
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        RCLCPP_INFO(this->get_logger(), "✓ 已添加桌面 (2.0m×2.0m×0.01m, 机械臂底座在桌面上方10cm)");
+    }
     }
 
     /**
@@ -340,25 +321,18 @@ private:
             }
             response->success = true;
             response->message = "轨迹记录已开始（当前已有 " + std::to_string(current_count) + " 个点）";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已开始（当前已有 %zu 个点）", current_count);
         }
         else if (cmd == "start_with_reset")
         {
-            // 先清空再开始记录
             {
                 std::lock_guard<std::mutex> lock(path_mutex_);
-                size_t old_count = recorded_trajectory_path_.poses.size();
                 recorded_trajectory_path_.poses.clear();
                 recorded_trajectory_path_.header.stamp = this->now();
                 recorded_trajectory_publisher_->publish(recorded_trajectory_path_);
-                if (old_count > 0) {
-                    RCLCPP_INFO(this->get_logger(), "  已清空 %zu 个旧轨迹点", old_count);
-                }
             }
             is_recording_ = true;
             response->success = true;
             response->message = "轨迹已清空，开始新的记录";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹已清空，开始新的记录");
         }
         else if (cmd == "stop")
         {
@@ -370,11 +344,9 @@ private:
             }
             response->success = true;
             response->message = "轨迹记录已停止，共 " + std::to_string(pose_count) + " 个位姿";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已停止，共 %zu 个位姿", pose_count);
         }
         else if (cmd == "stop_with_reset")
         {
-            // 先停止再清空
             is_recording_ = false;
             size_t old_count = 0;
             {
@@ -386,7 +358,6 @@ private:
             }
             response->success = true;
             response->message = "轨迹记录已停止并清空（已清除 " + std::to_string(old_count) + " 个点）";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹记录已停止并清空（已清除 %zu 个点）", old_count);
         }
         else if (cmd == "reset")
         {
@@ -398,7 +369,6 @@ private:
             }
             response->success = true;
             response->message = "轨迹已重置（清空）";
-            RCLCPP_INFO(this->get_logger(), "✓ 轨迹已重置（清空）");
         }
         else if (cmd == "save_to_file")
         {
@@ -434,7 +404,7 @@ private:
             {
                 response->success = false;
                 response->message = "无法创建文件: " + filename;
-                RCLCPP_ERROR(this->get_logger(), "✗ 无法创建文件: %s", filename.c_str());
+                RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
             }
             else
             {
@@ -448,7 +418,7 @@ private:
                         outfile.close();
                         response->success = false;
                         response->message = "轨迹为空，无法保存";
-                        RCLCPP_WARN(this->get_logger(), "✗ 轨迹为空，无法保存");
+                        RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
                         return;
                     }
                     
@@ -459,7 +429,6 @@ private:
                     // 写入每个位姿数据
                     for (const auto& pose_stamped : recorded_trajectory_path_.poses)
                     {
-                        // 直接使用原始时间戳（秒）
                         double timestamp = rclcpp::Time(pose_stamped.header.stamp).seconds();
                         double x = pose_stamped.pose.position.x;
                         double y = pose_stamped.pose.position.y;
@@ -482,8 +451,6 @@ private:
                 response->success = true;
                 response->message = "轨迹已保存至: " + filename + " (共 " + 
                                     std::to_string(pose_count) + " 个位姿)";
-                RCLCPP_INFO(this->get_logger(), "✓ 轨迹已保存至: %s (共 %zu 个位姿)", 
-                           filename.c_str(), pose_count);
             }
         }
         else if (cmd == "stop_save_and_reset")
@@ -520,7 +487,7 @@ private:
             {
                 response->success = false;
                 response->message = "无法创建文件: " + filename;
-                RCLCPP_ERROR(this->get_logger(), "✗ 无法创建文件: %s", filename.c_str());
+                RCLCPP_ERROR(this->get_logger(), "无法创建文件: %s", filename.c_str());
             }
             else
             {
@@ -533,7 +500,7 @@ private:
                         outfile.close();
                         response->success = false;
                         response->message = "轨迹为空，无法保存";
-                        RCLCPP_WARN(this->get_logger(), "✗ 轨迹为空，无法保存");
+                        RCLCPP_WARN(this->get_logger(), "轨迹为空，无法保存");
                         return;
                     }
                     
@@ -570,16 +537,13 @@ private:
                 response->success = true;
                 response->message = "轨迹已停止、保存至 " + filename + " 并清空 (共 " + 
                                     std::to_string(pose_count) + " 个位姿)";
-                RCLCPP_INFO(this->get_logger(), 
-                           "✓ 轨迹已停止、保存至: %s 并清空 (共 %zu 个位姿)", 
-                           filename.c_str(), pose_count);
             }
         }
         else
         {
             response->success = false;
             response->message = "未知命令: " + cmd + "（支持: start, stop, reset, start_with_reset, stop_with_reset, save_to_file, stop_save_and_reset）";
-            RCLCPP_WARN(this->get_logger(), "✗ 未知命令: %s", cmd.c_str());
+            RCLCPP_WARN(this->get_logger(), "未知命令: %s", cmd.c_str());
         }
     }
 

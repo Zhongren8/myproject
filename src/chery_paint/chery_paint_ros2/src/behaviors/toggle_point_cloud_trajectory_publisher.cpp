@@ -25,12 +25,8 @@ ToggleVisualizationPublishing::ToggleVisualizationPublishing(
     , node_(node)
     , service_timeout_(5.0)
 {
-    // 创建服务客户端
     client_ = node_->create_client<chery_paint_msg::srv::SendCommand>(
         "point_cloud_trajectory_publisher/send_command");
-    
-    RCLCPP_INFO(node_->get_logger(), 
-               "[ToggleVisualizationPublishing] 行为节点已初始化");
 }
 
 BT::PortsList ToggleVisualizationPublishing::providedPorts()
@@ -68,13 +64,13 @@ BT::NodeStatus ToggleVisualizationPublishing::onStart()
     }
     
     RCLCPP_INFO(node_->get_logger(), 
-               "[ToggleVisualizationPublishing] 发送命令: %s (超时: %.1fs)",
-               command_.c_str(), service_timeout_);
+               "[ToggleVisualizationPublishing] 开始 (command: %s)",
+               command_.c_str());
     
     // 检查服务是否可用
     if (!client_->wait_for_service(std::chrono::duration<double>(service_timeout_))) {
         RCLCPP_WARN(node_->get_logger(), 
-                   "[ToggleVisualizationPublishing] 可视化发布服务不可用，等待中...");
+                   "[ToggleVisualizationPublishing] 服务不可用");
     }
     
     // 创建请求
@@ -108,12 +104,11 @@ BT::NodeStatus ToggleVisualizationPublishing::onRunning()
             
             if (response->success) {
                 RCLCPP_INFO(node_->get_logger(), 
-                           "[ToggleVisualizationPublishing] ✓ %s", 
-                           response->message.c_str());
+                           "[ToggleVisualizationPublishing] 完成");
                 return BT::NodeStatus::SUCCESS;
             } else {
                 RCLCPP_ERROR(node_->get_logger(), 
-                            "[ToggleVisualizationPublishing] ✗ %s", 
+                            "[ToggleVisualizationPublishing] 失败: %s", 
                             response->message.c_str());
                 return BT::NodeStatus::FAILURE;
             }
