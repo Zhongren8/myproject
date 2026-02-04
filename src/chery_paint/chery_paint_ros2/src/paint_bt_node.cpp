@@ -108,9 +108,7 @@ public:
     PaintBTNode()
         : Node("paint_bt_node"), running_(false), loop_mode_(false), stop_requested_(false)
     {
-        RCLCPP_INFO(get_logger(), "============================================================");
-        RCLCPP_INFO(get_logger(), "AUBO i10 C++ 行为树喷漆节点启动中...");
-        RCLCPP_INFO(get_logger(), "============================================================");
+        RCLCPP_INFO(get_logger(), "AUBO i10 行为树喷漆节点已启动");
 
         // 声明参数（带默认值）
         declareParameters();
@@ -128,9 +126,7 @@ public:
         // 创建状态发布器
         status_publisher_ = create_publisher<std_msgs::msg::String>("/paint_status", 10);
 
-        RCLCPP_INFO(get_logger(), "✓ 喷漆节点初始化完成");
-        RCLCPP_INFO(get_logger(), "等待命令... (调用 ~/send_command 服务)");
-        RCLCPP_INFO(get_logger(), "============================================================");
+        RCLCPP_INFO(get_logger(), "✓ 初始化完成，等待命令...");
     }
 
     /**
@@ -159,9 +155,7 @@ public:
         // 从配置读取末端执行器坐标系
         std::string end_effector_frame = get_parameter("moveit.end_effector_frame").as_string();
         blackboard_->set("end_effector_frame", end_effector_frame);
-        RCLCPP_INFO(get_logger(), "笛卡尔运动末端坐标系: %s", end_effector_frame.c_str());
 
-        RCLCPP_INFO(get_logger(), "✓ MoveIt2 接口初始化完成");
 
         // 现在所有行为都已注册，可以注册 XML 文件了
         registerBehaviorTreeXMLs();
@@ -300,11 +294,7 @@ private:
             bt_xml_dir_ = install_prefix + "/tasks";
         }
 
-        RCLCPP_INFO(get_logger(), "配置参数:");
-        RCLCPP_INFO(get_logger(), "  轨迹文件: %s", trajectory_file_path_.c_str());
-        RCLCPP_INFO(get_logger(), "  行为树任务目录: %s", bt_xml_dir_.c_str());
-        RCLCPP_INFO(get_logger(), "  Groot2监控: %s (端口:%d)",
-                    groot_monitoring_ ? "已启用" : "未启用", groot_port_);
+
     }
 
     void registerBehaviorTreeXMLs()

@@ -73,7 +73,7 @@ private:
         std::shared_ptr<chery_paint_msg::srv::GetPaintTrajectory::Response> response)
     {
         std::string trajectory_name = request->trajectory_name;
-        RCLCPP_INFO(this->get_logger(), "收到轨迹请求: %s", trajectory_name.c_str());
+
         
         // 构建文件路径
         std::string file_path = trajectory_dir_ + "/" + trajectory_name + ".csv";
@@ -102,7 +102,7 @@ private:
                            std::to_string(waypoints.size()) + " 个点";
         response->waypoints = waypoints;
         
-        RCLCPP_INFO(this->get_logger(), "✓ %s", response->message.c_str());
+
     }
     
     /**

@@ -67,15 +67,6 @@ public:
             std::bind(&PointCloudTrajectoryPublisher::publishData, this));
         
         RCLCPP_INFO(this->get_logger(), "点云和轨迹发布节点已启动");
-        RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_point_cloud");
-        RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory");
-        RCLCPP_INFO(this->get_logger(), "  - 服务: /publish_trajectory_pull_up");
-        RCLCPP_INFO(this->get_logger(), "  - 服务: ~/send_command (start/stop/reset/start_with_reset/stop_with_reset)");
-        RCLCPP_INFO(this->get_logger(), "  - 发布: /down_sampled_point_cloud (10Hz)");
-        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory (Path, 10Hz)");
-        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_poses (PoseArray, 10Hz)");
-        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_pull_up (Path, 10Hz)");
-        RCLCPP_INFO(this->get_logger(), "  - 发布: /calculated_paint_trajectory_pull_up_poses (PoseArray, 10Hz)");
     }
 
 private:
@@ -87,8 +78,7 @@ private:
         cached_cloud_ = std::make_shared<sensor_msgs::msg::PointCloud2>(request->cloud);
         response->success = true;
         response->message = "点云已接收并开始持续发布";
-        RCLCPP_INFO(this->get_logger(), "✓ 接收到新的点云数据 (%u 点)", 
-                   request->cloud.width * request->cloud.height);
+
     }
     
     void handlePublishTrajectory(

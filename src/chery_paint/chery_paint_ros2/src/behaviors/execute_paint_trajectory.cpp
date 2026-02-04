@@ -39,7 +39,6 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
 
     // 从黑板获取配置的末端执行器坐标系
     std::string end_effector_frame = config().blackboard->get<std::string>("end_effector_frame");
-    RCLCPP_INFO(node->get_logger(), "[%s] 使用末端执行器坐标系: %s", name().c_str(), end_effector_frame.c_str());
 
     // 从黑板获取轨迹点（在 base_link 坐标系下，表示 end_effector_frame 的目标位姿）
     auto waypoints_input = getInput<std::vector<geometry_msgs::msg::Pose>>("waypoints");
@@ -50,8 +49,8 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     }
     
     waypoints_ = waypoints_input.value();
-    RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点（%s 坐标系）", 
-                name().c_str(), waypoints_.size(), end_effector_frame.c_str());
+    RCLCPP_INFO(node->get_logger(), "[%s] 开始执行轨迹 (%zu 点)", 
+                name().c_str(), waypoints_.size());
 
     // 读取轨迹调整参数（用于测试安全）
     double trajectory_pull_up = node->get_parameter("trajectory_execute_behavior.trajectory_pull_up").as_double();
@@ -87,8 +86,6 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
         request->trajectory = path_msg;
         
         auto result = publish_client->async_send_request(request);
-        RCLCPP_INFO(node->get_logger(), "[%s] 已发送轨迹用于可视化（抬高: %.3f m）", 
-                    name().c_str(), trajectory_pull_up);
     } else {
         RCLCPP_WARN(node->get_logger(), "[%s] 发布服务 publish_trajectory_pull_up 不可用", 
                     name().c_str());
@@ -97,30 +94,19 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     // 使用 MoveIt2 原生接口设置末端执行器坐标系
     // 保存原始末端执行器，用于稍后恢复
     original_end_effector_ = moveit_interface->getMoveGroup()->getEndEffectorLink();
-    RCLCPP_INFO(node->get_logger(), "[%s] 原始末端执行器: %s", name().c_str(), original_end_effector_.c_str());
-    
-    // 设置新的末端执行器坐标系
     moveit_interface->getMoveGroup()->setEndEffectorLink(end_effector_frame);
-    RCLCPP_INFO(node->get_logger(), "[%s] 已将末端执行器设置为: %s", 
-                name().c_str(), moveit_interface->getMoveGroup()->getEndEffectorLink().c_str());
 
     // 获取速度参数
     double cartesian_speed = getInput<double>("cartesian_speed").value_or(0.05);
-    RCLCPP_INFO(node->get_logger(), "[%s] 笛卡尔速度: %.3f m/s", 
-                name().c_str(), cartesian_speed);
 
     // 添加退出点（z轴+10cm）
     geometry_msgs::msg::Pose exit_pose = waypoints_.back();
     exit_pose.position.z += 0.1;
     waypoints_.push_back(exit_pose);
-    RCLCPP_INFO(node->get_logger(), "[%s] 添加退出点，共 %zu 个轨迹点", 
-                name().c_str(), waypoints_.size());
 
     // 确保 MoveIt 使用当前状态作为起始状态（避免奇怪的规划）
-    RCLCPP_INFO(node->get_logger(), "[%s] 刷新机械臂当前状态...", name().c_str());
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     moveit_interface->getMoveGroup()->setStartStateToCurrentState();
-    RCLCPP_INFO(node->get_logger(), "[%s] ✓ 已将开始状态设置为当前状态", name().c_str());
 
     // 规划轨迹（带速度调制）
     moveit_msgs::msg::RobotTrajectory trajectory;

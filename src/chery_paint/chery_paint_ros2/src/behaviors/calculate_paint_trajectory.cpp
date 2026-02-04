@@ -91,11 +91,7 @@ BT::NodeStatus CalculatePaintTrajectory::onStart()
     }
     
     RCLCPP_INFO(node_->get_logger(), 
-               "[CalculatePaintTrajectory] 开始计算轨迹（超时: %.1fs）", timeout_);
-    RCLCPP_INFO(node_->get_logger(), 
-               "  左侧点云: %d 点, 右侧点云: %d 点",
-               left_cloud.value()->width * left_cloud.value()->height,
-               right_cloud.value()->width * right_cloud.value()->height);
+               "[CalculatePaintTrajectory] 开始计算轨迹...");
     
     // 记录开始时间
     start_time_ = std::chrono::steady_clock::now();
@@ -129,16 +125,7 @@ BT::NodeStatus CalculatePaintTrajectory::onStart()
                 request->cloud = *temp_cloud;
                 
                 auto future = cloud_client_->async_send_request(request);
-                if (future.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
-                    auto response = future.get();
-                    if (response->success) {
-                        RCLCPP_INFO(node_->get_logger(), 
-                                   "[CalculatePaintTrajectory] ✓ %s", response->message.c_str());
-                    }
-                } else {
-                    RCLCPP_WARN(node_->get_logger(), 
-                               "[CalculatePaintTrajectory] 发送点云服务超时");
-                }
+                future.wait_for(std::chrono::seconds(1));
             }
             return success;
         });
@@ -188,16 +175,7 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
             request->trajectory = trajectory_msg;
             
             auto future = trajectory_client_->async_send_request(request);
-            if (future.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
-                auto response = future.get();
-                if (response->success) {
-                    RCLCPP_INFO(node_->get_logger(), 
-                               "[CalculatePaintTrajectory] ✓ %s", response->message.c_str());
-                }
-            } else {
-                RCLCPP_WARN(node_->get_logger(), 
-                           "[CalculatePaintTrajectory] 发送轨迹服务超时");
-            }
+            future.wait_for(std::chrono::seconds(1));
             
             RCLCPP_INFO(node_->get_logger(), 
                        "[CalculatePaintTrajectory] ✓ 计算完成，共 %zu 个轨迹点（耗时 %.2fs）",
@@ -292,13 +270,8 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     // 创建临时目录
     std::filesystem::create_directories(session_dir);
     
-    RCLCPP_INFO(node_->get_logger(), "  保存目录: %s", session_dir.c_str());
-    
     const std::string output_aligned = session_dir + "/aligned_cloud.txt";
     const std::string transformed_trajectory = session_dir + "/trajectory_transformed.csv";
-    
-    // ========== 步骤1: 保存并合并左右点云 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [1/5] 保存并合并左右点云...");
     
     // 转换左点云（包含RGB颜色）
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr left_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
@@ -307,9 +280,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     // 转换右点云（包含RGB颜色）
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr right_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
     pcl::fromROSMsg(*right_cloud, *right_pcl);
-    
-    RCLCPP_INFO(node_->get_logger(), "    左点云: %zu 点, 右点云: %zu 点", 
-               left_pcl->size(), right_pcl->size());
     
     // 合并点云并发布降采样版本用于RViz可视化
     pcl::PointCloud<pcl::PointXYZRGB>::Ptr merged_pcl(new pcl::PointCloud<pcl::PointXYZRGB>);
@@ -347,10 +317,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         );
     }
     
-    RCLCPP_INFO(node_->get_logger(), 
-               "    合并点云已降采样 (原始: %zu 点, 降采样: %zu 点)", 
-               original_point_count, downsampled_point_count);
-    
     // 同时保存纯XYZ版本供NICP使用（NICP不支持RGB）
     const std::string actual_cloud_xyz = session_dir + "/actual_cloud_xyz.txt";
     std::ofstream xyz_file(actual_cloud_xyz);
@@ -382,8 +348,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     xyz_file.close();
-    RCLCPP_INFO(node_->get_logger(), "    纯XYZ点云已保存 (供NICP使用): %s (%d 点)", 
-               actual_cloud_xyz.c_str(), valid_points);
     
     if (valid_points == 0) {
         RCLCPP_ERROR(node_->get_logger(), "合并后的点云为空");
@@ -391,28 +355,17 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤2: 调用NICP进行点云配准 ==========
-    // source = 模板点云 (glass_1.csv)
-    // target = 实际点云 (合并的左右点云，仅XYZ)
-    // 配准后得到：模板 → 实际 的变换矩阵
-    RCLCPP_INFO(node_->get_logger(), "  [2/5] 调用NICP进行点云配准...");
-    RCLCPP_INFO(node_->get_logger(), "    source(模板): %s", template_cloud.c_str());
-    RCLCPP_INFO(node_->get_logger(), "    target(实际XYZ): %s", actual_cloud_xyz.c_str());
-    
-    // NICP使用相对路径 ../outcomes/ 保存矩阵，所以需要从build目录运行
     std::ostringstream nicp_cmd;
     nicp_cmd << "cd " << nicp_dir << "/build && "
              << "./nicp"
              << " --source " << template_cloud
-             << " --target " << actual_cloud_xyz  // 使用纯XYZ版本
+             << " --target " << actual_cloud_xyz
              << " --output " << output_aligned
              << " -i " << max_iterations
              << " -w " << normal_weight
              << " 2>&1";
     
-    RCLCPP_INFO(node_->get_logger(), "    执行命令: %s", nicp_cmd.str().c_str());
-    
     std::string nicp_output = executeCommand(nicp_cmd.str());
-    RCLCPP_INFO(node_->get_logger(), "    NICP输出:\n%s", nicp_output.c_str());
     
     // NICP会根据source文件名生成 {source_name}_transform_matrix.txt
     // source是glass_1.csv，NICP会去掉_1后缀，生成glass_transform_matrix.txt
@@ -427,7 +380,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         std::filesystem::copy_file(outcomes_matrix, session_matrix, 
                                    std::filesystem::copy_options::overwrite_existing);
         transform_matrix_file = session_matrix;
-        RCLCPP_INFO(node_->get_logger(), "    找到转换矩阵并复制到: %s", session_matrix.c_str());
     } else {
         RCLCPP_ERROR(node_->get_logger(), "未找到转换矩阵文件");
         RCLCPP_ERROR(node_->get_logger(), "  检查路径: %s", outcomes_matrix.c_str());
@@ -435,8 +387,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤3: 调用transform_trajectory转换基准轨迹 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [3/5] 调用transform_trajectory转换轨迹...");
-    
     if (!std::filesystem::exists(base_trajectory)) {
         RCLCPP_ERROR(node_->get_logger(), "基准轨迹文件不存在: %s", base_trajectory.c_str());
         return false;
@@ -449,10 +399,7 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
                   << " --output " << transformed_trajectory
                   << " 2>&1";
     
-    RCLCPP_INFO(node_->get_logger(), "    执行命令: %s", transform_cmd.str().c_str());
-    
     std::string transform_output = executeCommand(transform_cmd.str());
-    RCLCPP_INFO(node_->get_logger(), "    transform_trajectory输出:\n%s", transform_output.c_str());
     
     if (!std::filesystem::exists(transformed_trajectory)) {
         RCLCPP_ERROR(node_->get_logger(), "转换后的轨迹文件未生成: %s", transformed_trajectory.c_str());
@@ -460,7 +407,6 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     }
     
     // ========== 步骤4: 读取转换后的轨迹，转换为geometry_msgs::Pose数组 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [4/5] 读取轨迹并转换为Pose数组...");
     
     std::ifstream traj_file(transformed_trajectory);
     if (!traj_file.is_open()) {
@@ -518,46 +464,23 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
-    RCLCPP_INFO(node_->get_logger(), "    成功读取 %zu 个轨迹点", waypoints.size());
-    
-    // 打印前3个和后3个轨迹点用于调试
-    if (waypoints.size() >= 3) {
-        RCLCPP_INFO(node_->get_logger(), "    前3个轨迹点:");
-        for (int i = 0; i < 3; i++) {
-            RCLCPP_INFO(node_->get_logger(), "      [%d] pos=(%.3f, %.3f, %.3f)", 
-                       i, waypoints[i].position.x, waypoints[i].position.y, waypoints[i].position.z);
-        }
-        RCLCPP_INFO(node_->get_logger(), "    后3个轨迹点:");
-        for (size_t i = waypoints.size() - 3; i < waypoints.size(); i++) {
-            RCLCPP_INFO(node_->get_logger(), "      [%zu] pos=(%.3f, %.3f, %.3f)", 
-                       i, waypoints[i].position.x, waypoints[i].position.y, waypoints[i].position.z);
-        }
-    }
+
     
     // 保留关键中间文件用于调试
     // 输出降采样点云供持续发布
     downsampled_cloud_out = downsampled_cloud;
     
-    // ========== 步骤5: 删除所有中间文件 ==========
-    RCLCPP_INFO(node_->get_logger(), "  [5/5] 清理临时文件...");
-    
+    // 清理所有中间文件
     try {
-        // 删除整个会话目录及其所有内容
         if (std::filesystem::exists(session_dir)) {
             std::filesystem::remove_all(session_dir);
-            RCLCPP_INFO(node_->get_logger(), "    ✓ 已删除临时目录: %s", session_dir.c_str());
         }
-        
-        // 同时清理NICP的outcomes目录中的矩阵文件
         std::string outcomes_matrix = nicp_dir + "/outcomes/glass_transform_matrix.txt";
         if (std::filesystem::exists(outcomes_matrix)) {
             std::filesystem::remove(outcomes_matrix);
-            RCLCPP_INFO(node_->get_logger(), "    ✓ 已删除NICP输出文件: %s", outcomes_matrix.c_str());
         }
-        
     } catch (const std::filesystem::filesystem_error& e) {
-        RCLCPP_WARN(node_->get_logger(), "清理临时文件时出错: %s", e.what());
-        // 不影响主流程，继续返回成功
+        // 忽略清理错误
     }
     
     return true;

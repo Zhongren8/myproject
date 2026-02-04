@@ -94,7 +94,6 @@ BT::NodeStatus MoveToNamedPose::onRunning()
         auto node = config().blackboard->get<rclcpp::Node::SharedPtr>("node");
         if (success)
         {
-            RCLCPP_INFO(node->get_logger(), "✓ [%s] 成功到达 '%s'", name().c_str(), pose_name_.c_str());
             return BT::NodeStatus::SUCCESS;
         }
         else
