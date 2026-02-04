@@ -9,93 +9,130 @@
   4. 根据点云数据计算喷漆轨迹
   5. 执行喷漆轨迹
   6. 返回Home位姿
+  
+  失败处理：
+  - 任何步骤失败时，停止并清零轨迹记录
+  - 机械臂安全返回 home 位置
 -->
 <root BTCPP_format="4">
     <BehaviorTree ID="Paint">
-        <Sequence name="paint_sequence">
+        <!-- 使用 Sequence 包裹 Fallback 确保清理动作总是执行 -->
+        <Sequence name="paint_glass">
+            
+            <!-- 主流程：成功返回 SUCCESS，失败返回 FAILURE -->
+            <Fallback name="main_workflow">
+                
+                <!-- 正常执行流程 -->
+                <Sequence name="normal_paint_sequence">
 
-            <!-- 步骤0: 对可视化进行清零并开始发布 -->
-            <TogglePointCloudTrajectoryPublisher 
-                name="reset_visualization"
-                command="start_with_reset"/>
+                    <!-- 步骤0: 对可视化进行清零并开始发布 -->
+                    <TogglePointCloudTrajectoryPublisher 
+                        name="reset_visualization"
+                        command="start_with_reset"/>
 
-            <MoveToNamedPose 
-                name="move_to_home"
-                pose_name="home"
-                velocity_scale="0.3"
-                acceleration_scale="0.05"/>
-            
-            <!-- 步骤1: 移动到左侧拍照位姿 -->
-            <MoveToNamedPose 
-                name="move_to_left_capture_pose"
-                pose_name="point_cloud_capture_left"
-                velocity_scale="0.3"
-                acceleration_scale="0.05"/>
-            
-            <!-- 步骤2: 等待机械臂稳定 -->
-            <WaitSeconds 
-                name="wait_left_stable"
-                delay_seconds="0.5"/>
-            
-            <!-- 步骤3: 获取左侧点云数据（最多重试3次）-->
-            <Retry num_attempts="3" name="retry_capture_left">
-                <CapturePointCloud 
-                    name="capture_left_point_cloud"
-                    point_cloud="{left_point_cloud}"/>
-            </Retry>
-            
-            <!-- 步骤4: 移动到右侧拍照位姿 -->
-            <MoveToNamedPose 
-                name="move_to_right_capture_pose"
-                pose_name="point_cloud_capture_right"
-                velocity_scale="0.3"
-                acceleration_scale="0.05"/>
-            
-            <!-- 步骤5: 等待机械臂稳定 -->
-            <WaitSeconds 
-                name="wait_right_stable"
-                delay_seconds="0.5"/>
-            
-            <!-- 步骤6: 获取右侧点云数据（最多重试3次）-->
-            <Retry num_attempts="3" name="retry_capture_right">
-                <CapturePointCloud 
-                    name="capture_right_point_cloud"
-                    point_cloud="{right_point_cloud}"/>
-            </Retry>
-            
-            <!-- 步骤7: 移动到预喷漆位姿 -->
-            <MoveToNamedPose 
-                name="move_to_pre_paint"
-                pose_name="pre_paint"
-                velocity_scale="0.3"
-                acceleration_scale="0.05"/>
-            
-            <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
-            <CalculatePaintTrajectory 
-                name="calculate_paint_trajectory"
-                left_point_cloud="{left_point_cloud}"
-                right_point_cloud="{right_point_cloud}"
-                waypoints="{paint_waypoints}"
-                timeout="60.0"/>
+                    <MoveToNamedPose 
+                        name="move_to_home"
+                        pose_name="home"
+                        velocity_scale="0.8"
+                        acceleration_scale="0.2"/>
+                    
+                    <!-- 步骤1: 移动到左侧拍照位姿 -->
+                    <MoveToNamedPose 
+                        name="move_to_left_capture_pose"
+                        pose_name="point_cloud_capture_left"
+                        velocity_scale="0.8"
+                        acceleration_scale="0.2"/>
+                    
+                    <!-- 步骤2: 等待机械臂稳定 -->
+                    <WaitSeconds 
+                        name="wait_left_stable"
+                        delay_seconds="0.5"/>
+                    
+                    <!-- 步骤3: 获取左侧点云数据（最多重试3次）-->
+                    <Retry num_attempts="3" name="retry_capture_left">
+                        <CapturePointCloud 
+                            name="capture_left_point_cloud"
+                            point_cloud="{left_point_cloud}"/>
+                    </Retry>
+                    
+                    <!-- 步骤4: 移动到右侧拍照位姿 -->
+                    <MoveToNamedPose 
+                        name="move_to_right_capture_pose"
+                        pose_name="point_cloud_capture_right"
+                        velocity_scale="0.8"
+                        acceleration_scale="0.2"/>
+                    
+                    <!-- 步骤5: 等待机械臂稳定 -->
+                    <WaitSeconds 
+                        name="wait_right_stable"
+                        delay_seconds="0.5"/>
+                    
+                    <!-- 步骤6: 获取右侧点云数据（最多重试3次）-->
+                    <Retry num_attempts="3" name="retry_capture_right">
+                        <CapturePointCloud 
+                            name="capture_right_point_cloud"
+                            point_cloud="{right_point_cloud}"/>
+                    </Retry>
+                    
+                    <!-- 步骤7: 移动到预喷漆位姿 -->
+                    <MoveToNamedPose 
+                        name="move_to_pre_paint"
+                        pose_name="pre_paint"
+                        velocity_scale="0.8"
+                        acceleration_scale="0.2"/>
+                    
+                    <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
+                    <CalculatePaintTrajectory 
+                        name="calculate_paint_trajectory"
+                        left_point_cloud="{left_point_cloud}"
+                        right_point_cloud="{right_point_cloud}"
+                        waypoints="{paint_waypoints}"
+                        timeout="60.0"/>
 
-            <ToggleTrajectoryRecording command="start_with_reset"       
-                timeout="5.0"/>
-            
-            <!-- 步骤9: 执行喷漆轨迹 -->
-            <ExecutePaintTrajectory 
-                name="execute_paint_trajectory"
-                waypoints="{paint_waypoints}"
-                cartesian_speed="0.05"/>
+                    <ToggleTrajectoryRecording 
+                        name="start_trajectory_recording"
+                        command="start_with_reset"       
+                        timeout="5.0"/>
+                    
+                    <!-- 步骤9: 执行喷漆轨迹 -->
+                    <ExecutePaintTrajectory 
+                        name="execute_paint_trajectory"
+                        waypoints="{paint_waypoints}"
+                        cartesian_speed="0.05"/>
 
-            <ToggleTrajectoryRecording command="stop_save_and_reset" 
-                timeout="5.0"/>
-            
-            <!-- 步骤10: 返回Home位姿 -->
-            <MoveToNamedPose 
-                name="move_to_home"
-                pose_name="home"
-                velocity_scale="0.3"
-                acceleration_scale="0.05"/>
+                    <ToggleTrajectoryRecording 
+                        name="stop_trajectory_recording"
+                        command="stop_save_and_reset" 
+                        timeout="5.0"/>
+                    
+                    <!-- 步骤10: 返回Home位姿 -->
+                    <MoveToNamedPose 
+                        name="move_to_home_after_success"
+                        pose_name="home"
+                        velocity_scale="0.8"
+                        acceleration_scale="0.2"/>
+                    
+                </Sequence>
+                
+                <!-- 失败时的清理动作 -->
+                <Sequence name="failure_cleanup_sequence">
+                    
+                    <!-- 停止并清零轨迹记录 -->
+                    <ToggleTrajectoryRecording 
+                        name="stop_recording_on_failure"
+                        command="stop_with_reset" 
+                        timeout="5.0"/>
+                    
+                    <!-- 机械臂回到 home 位置 -->
+                    <MoveToNamedPose 
+                        name="move_to_home_on_failure"
+                        pose_name="home"
+                        velocity_scale="0.3"
+                        acceleration_scale="0.05"/>
+                    
+                </Sequence>
+                
+            </Fallback>
             
         </Sequence>
     </BehaviorTree>

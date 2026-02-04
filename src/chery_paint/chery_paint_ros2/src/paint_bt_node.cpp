@@ -312,11 +312,9 @@ private:
         // 定义行为树文件
         std::vector<std::pair<std::string, std::string>> behavior_trees = {
             {"Paint", "paint.xml"},
-            {"PaintWithRecording", "paint_with_recording.xml"},
-            {"Reset", "reset.xml"},
-            {"Test", "test.xml"},
             {"PaintTest", "paint_test.xml"},
-            {"PointCloudCapture", "point_cloud_capture.xml"}};
+            {"PointCloudCapture", "point_cloud_capture.xml"},
+            {"ObstacleAvoidanceTest", "obstacle_avoidance_test.xml"}};
 
         for (const auto &[tree_id, filename] : behavior_trees)
         {
