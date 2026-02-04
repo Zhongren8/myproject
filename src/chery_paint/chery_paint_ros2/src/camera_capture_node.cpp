@@ -87,6 +87,10 @@ public:
             
             capture_count_++;
             
+            // 计算执行时间
+            auto end_time = steady_clock::now();
+            auto elapsed = duration_cast<milliseconds>(end_time - start_time).count();
+            
             // 限制最高频率：如果调用时间短于最小间隔，则sleep补足
             if (elapsed < min_interval_ms_) {
                 int sleep_ms = min_interval_ms_ - elapsed;

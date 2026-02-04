@@ -298,7 +298,6 @@ private:
 
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
-    }
 
     /**
      * @brief 轨迹控制服务回调函数

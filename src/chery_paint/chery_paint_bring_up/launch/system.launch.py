@@ -76,13 +76,6 @@ def generate_launch_description():
     trajectory_record_frame_default = scene_trajectory_config.get("trajectory_record_frame", "ee_link")
     recording_rate_default = scene_trajectory_config.get("recording_rate", 50.0)
     
-    # 加载轨迹保存配置
-    trajectory_saver_config = {}
-    if system_config:
-        trajectory_saver_config = system_config.get("/**", {}).get("ros__parameters", {}).get("trajectory_saver", {})
-    
-    base_save_dir_default = trajectory_saver_config.get("base_save_dir", "/home/xuhongwei/AUBO_i10/trajectory")
-    
     # 加载手眼标定结果
     handeye_config = load_yaml("chery_paint_bring_up", "config/handeye_result.yaml")
     
@@ -453,14 +446,15 @@ def generate_launch_description():
     )
 
     # 轨迹保存节点
+    system_config_file = PathJoinSubstitution(
+        [FindPackageShare("chery_paint_bring_up"), "config", "system_config.yaml"]
+    )
     trajectory_saver_node = Node(
         package="chery_paint_ros2",
         executable="trajectory_saver_node",
         name="trajectory_saver_node",
         output="screen",
-        parameters=[{
-            "base_save_dir": base_save_dir_default,
-        }],
+        parameters=[system_config_file],
     )
 
     # 点云和轨迹持续发布节点

@@ -28,7 +28,8 @@ public:
     TrajectorySaverNode() : Node("trajectory_saver_node")
     {
         // 声明参数
-        this->declare_parameter("base_save_dir", "/home/xuhongwei/AUBO_i10/trajectory");
+        this->declare_parameter<std::string>("base_save_dir", 
+            "/home/xuhongwei/AUBO_i10/trajectory");
         
         // 读取参数
         base_save_dir_ = this->get_parameter("base_save_dir").as_string();
