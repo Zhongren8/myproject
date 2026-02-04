@@ -80,6 +80,14 @@
                         pose_name="pre_paint"
                         velocity_scale="0.8"
                         acceleration_scale="0.05"/>
+
+                    <!-- 开始轨迹记录（失败也继续）-->
+                    <ForceSuccess>
+                        <ToggleTrajectoryRecording 
+                            name="start_trajectory_recording"
+                            command="start_with_reset"       
+                            timeout="2.0"/>
+                    </ForceSuccess>
                     
                     <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
                     <CalculatePaintTrajectory 
@@ -88,14 +96,6 @@
                         right_point_cloud="{right_point_cloud}"
                         waypoints="{paint_waypoints}"
                         timeout="60.0"/>
-
-                    <!-- 开始轨迹记录（最多重试3次，失败也继续）-->
-                    <ForceSuccess>
-                        <ToggleTrajectoryRecording 
-                            name="start_trajectory_recording"
-                            command="start_with_reset"       
-                            timeout="2.0"/>
-                    </ForceSuccess>
                     
                     <!-- 步骤9: 执行喷漆轨迹 -->
                     <ExecutePaintTrajectory 
@@ -103,11 +103,18 @@
                         waypoints="{paint_waypoints}"
                         cartesian_speed="0.05"/>
 
-                    <!-- 停止并保存轨迹记录（最多重试3次，失败也继续）-->
+                    <!-- 停止并保存轨迹记录（失败也继续）-->
                     <ForceSuccess>
                         <ToggleTrajectoryRecording 
                             name="stop_trajectory_recording"
-                            command="stop_save_and_reset" 
+                            command="stop" 
+                            timeout="2.0"/>
+                    </ForceSuccess>
+                    
+                    <ForceSuccess>
+                        <ToggleTrajectoryRecording 
+                            name="stop_trajectory_recording"
+                            command="save_to_file" 
                             timeout="2.0"/>
                     </ForceSuccess>
                     
@@ -123,7 +130,7 @@
                 <!-- 失败时的清理动作 -->
                 <Sequence name="failure_cleanup_sequence">
                     
-                    <!-- 停止并清零轨迹记录（最多重试3次，失败也继续）-->
+                    <!-- 停止并清零轨迹记录（失败也继续）-->
                     <ForceSuccess>
                         <ToggleTrajectoryRecording 
                             name="stop_recording_on_failure"
