@@ -61,9 +61,9 @@ public:
             std::bind(&PointCloudTrajectoryPublisher::handleCommand, this,
                       std::placeholders::_1, std::placeholders::_2));
         
-        // 创建定时器，10Hz发布
+        // 创建定时器，50Hz发布
         timer_ = this->create_wall_timer(
-            std::chrono::milliseconds(100),
+            std::chrono::milliseconds(20),
             std::bind(&PointCloudTrajectoryPublisher::publishData, this));
         
         RCLCPP_INFO(this->get_logger(), "点云和轨迹发布节点已启动");
