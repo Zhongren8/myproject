@@ -52,4 +52,6 @@
 
     # 轨迹执行节点配置
     trajectory_execute_behavior:
-      trajectory_pull_up: 0.15  # 执行轨迹与实际轨迹相比，抬高的距离
+      trajectory_pull_up: 0.15   # Z轴抬高（米），用于测试安全
+      trajectory_y_offset: 0.15  # Y轴偏移（米），正值使轨迹向机械臂方向移动
+      max_reach_distance: 0.95   # 最大可达水平距离（米），用于工作空间检查

@@ -53,16 +53,56 @@ BT::NodeStatus ExecutePaintTrajectory::onStart()
     RCLCPP_INFO(node->get_logger(), "[%s] 获取轨迹，共 %zu 个点（%s 坐标系）", 
                 name().c_str(), waypoints_.size(), end_effector_frame.c_str());
 
-    // 读取轨迹抬高参数（用于测试安全）
+    // 读取轨迹调整参数（用于测试安全）
     double trajectory_pull_up = node->get_parameter("trajectory_execute_behavior.trajectory_pull_up").as_double();
+    double trajectory_y_offset = node->get_parameter("trajectory_execute_behavior.trajectory_y_offset").as_double();
+    double max_reach_distance = node->get_parameter("trajectory_execute_behavior.max_reach_distance").as_double();
     
-    // 应用轨迹抬高（z轴统一增加）
-    if (trajectory_pull_up > 0.001) {  // 大于1mm才应用
-        for (auto& pose : waypoints_) {
-            pose.position.z += trajectory_pull_up;
-        }
-        RCLCPP_WARN(node->get_logger(), "[%s] ⚠ 已应用轨迹抬高: +%.3f m (用于测试安全)", 
-                    name().c_str(), trajectory_pull_up);
+    // 应用轨迹调整
+    bool has_adjustment = false;
+    std::string adjustment_info;
+    
+    if (std::abs(trajectory_pull_up) > 0.001) {
+        adjustment_info += "Z轴抬高: " + std::to_string(trajectory_pull_up) + "m ";
+        has_adjustment = true;
+    }
+    if (std::abs(trajectory_y_offset) > 0.001) {
+        adjustment_info += "Y轴偏移: " + std::to_string(trajectory_y_offset) + "m ";
+        has_adjustment = true;
+    }
+    
+    // 应用调整并检查工作空间
+    size_t out_of_reach_count = 0;
+    double max_dist_found = 0.0;
+    
+    for (auto& pose : waypoints_) {
+        // 应用Z轴抬高
+        pose.position.z += trajectory_pull_up;
+        // 应用Y轴偏移（正值使轨迹向机械臂方向移动，即Y值增加）
+        pose.position.y += trajectory_y_offset;
+        
+        // 检查水平距离
+        double dist = std::sqrt(pose.position.x * pose.position.x + 
+                               pose.position.y * pose.position.y);
+        if (dist > max_dist_found) max_dist_found = dist;
+        if (dist > max_reach_distance) out_of_reach_count++;
+    }
+    
+    if (has_adjustment) {
+        RCLCPP_WARN(node->get_logger(), "[%s] ⚠ 轨迹调整: %s", 
+                    name().c_str(), adjustment_info.c_str());
+    }
+    
+    // 报告工作空间检查结果
+    RCLCPP_INFO(node->get_logger(), "[%s] 轨迹水平距离: 最大 %.3f m (限制: %.3f m)",
+                name().c_str(), max_dist_found, max_reach_distance);
+    
+    if (out_of_reach_count > 0) {
+        RCLCPP_WARN(node->get_logger(), "[%s] ⚠ 警告: %zu 个点 (%.1f%%) 可能超出工作空间！",
+                    name().c_str(), out_of_reach_count, 
+                    100.0 * out_of_reach_count / waypoints_.size());
+        RCLCPP_WARN(node->get_logger(), "[%s]   建议增加 trajectory_y_offset 参数值",
+                    name().c_str());
     }
     
     // 发送轨迹到发布节点用于可视化（无论是否抬高都发布）

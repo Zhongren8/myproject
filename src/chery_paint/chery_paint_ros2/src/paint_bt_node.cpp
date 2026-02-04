@@ -304,7 +304,9 @@ private:
         declare_parameter("groot_port", 1667);
         
         // ========== 轨迹执行配置 ==========
-        declare_parameter("trajectory_execute_behavior.trajectory_pull_up", 0.0);
+        declare_parameter("trajectory_execute_behavior.trajectory_pull_up", 0.0);  // Z轴抬高（米）
+        declare_parameter("trajectory_execute_behavior.trajectory_y_offset", 0.0);  // Y轴偏移（米，正值向机械臂方向移动）
+        declare_parameter("trajectory_execute_behavior.max_reach_distance", 1.0);   // 最大可达水平距离（米）
     }
 
     void loadConfig()
