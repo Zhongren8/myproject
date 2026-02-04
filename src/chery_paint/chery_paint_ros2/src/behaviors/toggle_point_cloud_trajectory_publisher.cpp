@@ -1,5 +1,5 @@
 /**
- * @file toggle_visualization_publishing.cpp
+ * @file toggle_point_cloud_trajectory_publisher.cpp
  * @brief 可视化发布控制行为 - 通过服务控制点云和轨迹发布节点的发布行为
  * 
  * 该行为向点云和轨迹发布节点发送控制命令（start/stop/reset/start_with_reset/stop_with_reset），

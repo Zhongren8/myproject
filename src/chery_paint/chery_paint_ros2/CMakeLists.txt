@@ -50,7 +50,7 @@ add_library(paint_behaviors SHARED
   src/behaviors/get_paint_trajectory.cpp
   src/behaviors/calculate_paint_trajectory.cpp
   src/behaviors/toggle_trajectory_recording.cpp
-  src/behaviors/toggle_visualization_publishing.cpp
+  src/behaviors/toggle_point_cloud_trajectory_publisher.cpp
   src/behaviors/wait_seconds.cpp
   src/behaviors/capture_point_cloud.cpp
   src/behaviors/capture_color_image.cpp

@@ -115,11 +115,8 @@ public:
         // 声明参数（带默认值）
         declareParameters();
 
-        // 初始化行为树工厂（必须在loadConfig之前）
-        registerBehaviors(factory_);
+        // 行为树节点注册会在 main 函数中通过 registerAllBehaviors() 调用
         
-
-
         // 加载配置
         loadConfig();
 
@@ -137,40 +134,22 @@ public:
     }
 
     /**
+     * @brief 注册所有行为树节点（需要在 executor 中调用，因为需要 shared_from_this）
+     */
+    void registerAllBehaviors()
+    {
+        auto shared_this = shared_from_this();
+        // 注册所有行为（包括基础行为和需要 node 参数的行为）
+        registerBehaviorsWithNode(factory_, shared_this);
+    }
+
+    /**
      * @brief 初始化 MoveIt2 接口（需要在 executor 中调用）
      */
     void initMoveIt()
     {
         auto shared_this = shared_from_this();
         moveit_interface_ = std::make_shared<MoveItInterface>(shared_this, "manipulator");
-
-        // 注册需要 node 参数的行为（GetPaintTrajectory）
-        factory_.registerBuilder<chery_paint::GetPaintTrajectory>(
-            "GetPaintTrajectory",
-            [shared_this](const std::string &name, const BT::NodeConfig &config) {
-                return std::make_unique<chery_paint::GetPaintTrajectory>(name, config, shared_this);
-            });
-
-        // 注册 CalculatePaintTrajectory
-        factory_.registerBuilder<chery_paint::CalculatePaintTrajectory>(
-            "CalculatePaintTrajectory",
-            [shared_this](const std::string &name, const BT::NodeConfig &config) {
-                return std::make_unique<chery_paint::CalculatePaintTrajectory>(name, config, shared_this);
-            });
-
-        // 注册 ToggleTrajectoryRecording
-        factory_.registerBuilder<chery_paint::ToggleTrajectoryRecording>(
-            "ToggleTrajectoryRecording",
-            [shared_this](const std::string &name, const BT::NodeConfig &config) {
-                return std::make_unique<chery_paint::ToggleTrajectoryRecording>(name, config, shared_this);
-            });
-
-        // 注册 ReadPaintTrajectoryFromFile
-        factory_.registerBuilder<ReadPaintTrajectoryFromFile>(
-            "ReadPaintTrajectoryFromFile",
-            [shared_this](const std::string &name, const BT::NodeConfig &config) {
-                return std::make_unique<ReadPaintTrajectoryFromFile>(name, config, shared_this);
-            });
 
         // 设置黑板变量
         blackboard_ = BT::Blackboard::create();
@@ -580,6 +559,9 @@ int main(int argc, char **argv)
 
     // 等待一下让 executor 开始运行
     std::this_thread::sleep_for(std::chrono::seconds(1));
+
+    // 注册所有行为树节点（必须在 executor 运行后，因为需要 shared_from_this）
+    node->registerAllBehaviors();
 
     // 初始化 MoveIt2（这会创建 MoveGroupInterface 和定时器）
     node->initMoveIt();
