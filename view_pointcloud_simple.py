@@ -80,6 +80,9 @@ def main(args=None):
     print("每秒更新一次，关闭窗口退出")
     print("="*60 + "\n")
     
+    # 设置初始俯视视角（从上往下看），后续不再重置，允许用户拖动
+    ax.view_init(elev=90, azim=-90)
+    
     try:
         while rclpy.ok() and plt.fignum_exists(fig.number):
             # 处理ROS消息
@@ -105,9 +108,6 @@ def main(args=None):
                 ax.set_xlim([-max_range, max_range])
                 ax.set_ylim([-max_range, max_range])
                 ax.set_zlim([0.5, 1.0])
-                
-                # 设置俯视视角（从上往下看）
-                ax.view_init(elev=90, azim=-90)
                 
                 # 紧凑布局
                 plt.tight_layout()
