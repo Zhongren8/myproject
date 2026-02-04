@@ -163,6 +163,9 @@ private:
         const sensor_msgs::msg::PointCloud2::SharedPtr& right_cloud,
         std::vector<geometry_msgs::msg::Pose>& waypoints,
         sensor_msgs::msg::PointCloud2::SharedPtr& downsampled_cloud_out);
+    
+    // 验证函数
+    bool validateAgainstIdealTrajectory(const std::vector<geometry_msgs::msg::Pose>& waypoints);
 };
 
 }  // namespace chery_paint

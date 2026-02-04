@@ -35,45 +35,59 @@
                         pose_name="home"
                         velocity_scale="0.8"
                         acceleration_scale="0.05"/>
-                    
-                    <!-- 步骤1: 移动到左侧拍照位姿 -->
-                    <MoveToNamedPose 
-                        name="move_to_left_capture_pose"
-                        pose_name="point_cloud_capture_left"
-                        velocity_scale="0.8"
-                        acceleration_scale="0.05"/>
-                    
-                    <!-- 步骤2: 等待机械臂稳定 -->
-                    <WaitSeconds 
-                        name="wait_left_stable"
-                        delay_seconds="0.5"/>
-                    
-                    <!-- 步骤3: 获取左侧点云数据（最多重试3次）-->
-                    <Retry num_attempts="3" name="retry_capture_left">
-                        <CapturePointCloud 
-                            name="capture_left_point_cloud"
-                            point_cloud="{left_point_cloud}"/>
+
+                    <Retry num_attempts="5" name="retry_calculate_paint_trajectory">
+                        <Sequence name="capture_and_calculate_sequence">
+                            <!-- 步骤1: 移动到左侧拍照位姿 -->
+                            <MoveToNamedPose 
+                                name="move_to_left_capture_pose"
+                                pose_name="point_cloud_capture_left"
+                                velocity_scale="0.8"
+                                acceleration_scale="0.05"/>
+                            
+                            <!-- 步骤2: 等待机械臂稳定 -->
+                            <WaitSeconds 
+                                name="wait_left_stable"
+                                delay_seconds="0.5"/>
+                            
+                            <!-- 步骤3: 获取左侧点云数据（最多重试3次）-->
+                            <Retry num_attempts="3" name="retry_capture_left">
+                                <CapturePointCloud 
+                                    name="capture_left_point_cloud"
+                                    point_cloud="{left_point_cloud}"/>
+                            </Retry>
+                            
+                            <!-- 步骤4: 移动到右侧拍照位姿 -->
+                            <MoveToNamedPose 
+                                name="move_to_right_capture_pose"
+                                pose_name="point_cloud_capture_right"
+                                velocity_scale="0.8"
+                                acceleration_scale="0.05"/>
+                            
+                            <!-- 步骤5: 等待机械臂稳定 -->
+                            <WaitSeconds 
+                                name="wait_right_stable"
+                                delay_seconds="0.5"/>
+                            
+                            <!-- 步骤6: 获取右侧点云数据（最多重试3次）-->
+                            <Retry num_attempts="3" name="retry_capture_right">
+                                <CapturePointCloud 
+                                    name="capture_right_point_cloud"
+                                    point_cloud="{right_point_cloud}"/>
+                            </Retry>
+                        
+                            <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
+                            <Retry num_attempts="5" name="retry_only_calculate">
+                                <CalculatePaintTrajectory 
+                                name="calculate_paint_trajectory"
+                                left_point_cloud="{left_point_cloud}"
+                                right_point_cloud="{right_point_cloud}"
+                                waypoints="{paint_waypoints}"
+                                timeout="60.0"/>
+                            </Retry>
+                        </Sequence>
                     </Retry>
-                    
-                    <!-- 步骤4: 移动到右侧拍照位姿 -->
-                    <MoveToNamedPose 
-                        name="move_to_right_capture_pose"
-                        pose_name="point_cloud_capture_right"
-                        velocity_scale="0.8"
-                        acceleration_scale="0.05"/>
-                    
-                    <!-- 步骤5: 等待机械臂稳定 -->
-                    <WaitSeconds 
-                        name="wait_right_stable"
-                        delay_seconds="0.5"/>
-                    
-                    <!-- 步骤6: 获取右侧点云数据（最多重试3次）-->
-                    <Retry num_attempts="3" name="retry_capture_right">
-                        <CapturePointCloud 
-                            name="capture_right_point_cloud"
-                            point_cloud="{right_point_cloud}"/>
-                    </Retry>
-                    
+
                     <!-- 步骤7: 移动到预喷漆位姿 -->
                     <MoveToNamedPose 
                         name="move_to_pre_paint"
@@ -89,14 +103,6 @@
                             timeout="2.0"/>
                     </ForceSuccess>
                     
-                    <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
-                    <CalculatePaintTrajectory 
-                        name="calculate_paint_trajectory"
-                        left_point_cloud="{left_point_cloud}"
-                        right_point_cloud="{right_point_cloud}"
-                        waypoints="{paint_waypoints}"
-                        timeout="60.0"/>
-                    
                     <!-- 步骤9: 执行喷漆轨迹 -->
                     <ExecutePaintTrajectory 
                         name="execute_paint_trajectory"
@@ -110,7 +116,7 @@
                             command="stop" 
                             timeout="2.0"/>
                     </ForceSuccess>
-                    
+
                     <ForceSuccess>
                         <ToggleTrajectoryRecording 
                             name="stop_trajectory_recording"

@@ -156,7 +156,8 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
         bool success = compute_future_.get();
         computation_started_ = false;
         
-        if (success && !computed_waypoints_.empty()) {
+        // 不管验证是否通过，只要有路点就发布（用于RViz可视化）
+        if (!computed_waypoints_.empty()) {
             // 输出轨迹点到黑板
             setOutput("waypoints", computed_waypoints_);
             
@@ -178,11 +179,17 @@ BT::NodeStatus CalculatePaintTrajectory::onRunning()
             auto future = trajectory_client_->async_send_request(request);
             future.wait_for(std::chrono::seconds(1));
             
-            RCLCPP_INFO(node_->get_logger(), 
-                       "[CalculatePaintTrajectory] ✓ 计算完成，共 %zu 个轨迹点（耗时 %.2fs）",
-                       computed_waypoints_.size(), elapsed_seconds);
-            
-            return BT::NodeStatus::SUCCESS;
+            if (success) {
+                RCLCPP_INFO(node_->get_logger(), 
+                           "[CalculatePaintTrajectory] ✓ 计算完成，共 %zu 个轨迹点（耗时 %.2fs）",
+                           computed_waypoints_.size(), elapsed_seconds);
+                return BT::NodeStatus::SUCCESS;
+            } else {
+                RCLCPP_WARN(node_->get_logger(), 
+                           "[CalculatePaintTrajectory] ⚠️ 验证失败但已发布 %zu 个路点到RViz（耗时 %.2fs）",
+                           computed_waypoints_.size(), elapsed_seconds);
+                return BT::NodeStatus::FAILURE;
+            }
         } else {
             RCLCPP_ERROR(node_->get_logger(), 
                         "[CalculatePaintTrajectory] ✗ 轨迹计算失败");
@@ -231,6 +238,9 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
     std::vector<geometry_msgs::msg::Pose>& waypoints,
     sensor_msgs::msg::PointCloud2::SharedPtr& downsampled_cloud_out)
 {
+    // 轨迹验证状态标志
+    bool trajectory_valid = true;
+    
     // ========== 从ROS参数获取路径配置 ==========
     std::string template_cloud = node_->get_parameter("nicp.template_cloud").as_string();
     std::string base_trajectory = node_->get_parameter("nicp.template_trajectory").as_string();
@@ -470,6 +480,11 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         return false;
     }
     
+    // 验证计算出的轨迹与理想轨迹的偏差（记录失败状态）
+    trajectory_valid = validateAgainstIdealTrajectory(waypoints);
+    if (!trajectory_valid) {
+        RCLCPP_WARN(node_->get_logger(), "⚠️  计算的轨迹与理想轨迹偏差较大（将发布路点但返回失败以触发重试）");
+    }
 
     
     // 保留关键中间文件用于调试
@@ -489,6 +504,176 @@ bool CalculatePaintTrajectory::computeTrajectoryFromPointClouds(
         // 忽略清理错误
     }
     
+    // 如果轨迹验证失败，返回失败以触发重试（但路点已经保留，会被发布）
+    if (!trajectory_valid) {
+        RCLCPP_ERROR(node_->get_logger(), "❌ 轨迹验证失败，返回失败以触发重试机制");
+        return false;
+    }
+    
+    return true;
+}
+
+/**
+ * @brief 验证计算轨迹与理想轨迹的偏差
+ */
+bool CalculatePaintTrajectory::validateAgainstIdealTrajectory(
+    const std::vector<geometry_msgs::msg::Pose>& waypoints)
+{
+    const std::string ideal_trajectory_file = "/home/xuhongwei/AUBO_i10/src/chery_paint/chery_paint_bring_up/ideal_waypoints/pull_up_10cm_gripper_top_target_trajectory.csv";
+    
+    // 读取理想轨迹
+    std::ifstream file(ideal_trajectory_file);
+    if (!file.is_open()) {
+        RCLCPP_WARN(node_->get_logger(), "无法打开理想轨迹文件: %s，跳过验证", ideal_trajectory_file.c_str());
+        return true;  // 文件不存在时不阻止执行
+    }
+    
+    std::vector<geometry_msgs::msg::Pose> ideal_waypoints;
+    std::string line;
+    
+    while (std::getline(file, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        
+        std::replace(line.begin(), line.end(), ',', ' ');
+        std::istringstream iss(line);
+        double timestamp, x, y, z, roll, pitch, yaw;
+        
+        if (!(iss >> timestamp >> x >> y >> z >> roll >> pitch >> yaw)) {
+            continue;
+        }
+        
+        geometry_msgs::msg::Pose pose;
+        pose.position.x = x;
+        pose.position.y = y;
+        pose.position.z = z;
+        
+        // 欧拉角转四元数
+        double cr = std::cos(roll / 2.0);
+        double sr = std::sin(roll / 2.0);
+        double cp = std::cos(pitch / 2.0);
+        double sp = std::sin(pitch / 2.0);
+        double cy = std::cos(yaw / 2.0);
+        double sy = std::sin(yaw / 2.0);
+        
+        pose.orientation.w = cr * cp * cy + sr * sp * sy;
+        pose.orientation.x = sr * cp * cy - cr * sp * sy;
+        pose.orientation.y = cr * sp * cy + sr * cp * sy;
+        pose.orientation.z = cr * cp * sy - sr * sp * cy;
+        
+        ideal_waypoints.push_back(pose);
+    }
+    file.close();
+    
+    if (ideal_waypoints.empty()) {
+        RCLCPP_WARN(node_->get_logger(), "理想轨迹文件为空，跳过验证");
+        return true;
+    }
+    
+    RCLCPP_INFO(node_->get_logger(), "开始验证轨迹 (计算: %zu点, 理想: %zu点)", 
+               waypoints.size(), ideal_waypoints.size());
+    
+    // 1. 计算轨迹中心点偏差
+    geometry_msgs::msg::Point calc_center;
+    calc_center.x = 0; calc_center.y = 0; calc_center.z = 0;
+    geometry_msgs::msg::Point ideal_center;
+    ideal_center.x = 0; ideal_center.y = 0; ideal_center.z = 0;
+    
+    for (const auto& wp : waypoints) {
+        calc_center.x += wp.position.x;
+        calc_center.y += wp.position.y;
+        calc_center.z += wp.position.z;
+    }
+    calc_center.x /= waypoints.size();
+    calc_center.y /= waypoints.size();
+    calc_center.z /= waypoints.size();
+    
+    for (const auto& wp : ideal_waypoints) {
+        ideal_center.x += wp.position.x;
+        ideal_center.y += wp.position.y;
+        ideal_center.z += wp.position.z;
+    }
+    ideal_center.x /= ideal_waypoints.size();
+    ideal_center.y /= ideal_waypoints.size();
+    ideal_center.z /= ideal_waypoints.size();
+    
+    double center_offset = std::sqrt(
+        std::pow(calc_center.x - ideal_center.x, 2) +
+        std::pow(calc_center.y - ideal_center.y, 2) +
+        std::pow(calc_center.z - ideal_center.z, 2)
+    );
+    
+    RCLCPP_INFO(node_->get_logger(), "轨迹中心偏移: %.3fm (%.1fcm)", center_offset, center_offset * 100.0);
+    
+    // 如果中心偏移超过20cm，说明有问题
+    if (center_offset > 0.20) {
+        RCLCPP_ERROR(node_->get_logger(), "❌ 轨迹中心偏移过大 (%.1fcm > 20cm)", center_offset * 100.0);
+        return false;
+    }
+    
+    // 2. 检查轨迹方向（使用前几个点计算主方向）
+    if (waypoints.size() < 10 || ideal_waypoints.size() < 10) {
+        RCLCPP_WARN(node_->get_logger(), "轨迹点数过少，跳过方向验证");
+        return true;
+    }
+    
+    // 计算计算轨迹的主方向（前10个点）
+    double calc_dx = waypoints[9].position.x - waypoints[0].position.x;
+    double calc_dy = waypoints[9].position.y - waypoints[0].position.y;
+    double calc_angle = std::atan2(calc_dy, calc_dx);
+    
+    // 计算理想轨迹的主方向
+    double ideal_dx = ideal_waypoints[9].position.x - ideal_waypoints[0].position.x;
+    double ideal_dy = ideal_waypoints[9].position.y - ideal_waypoints[0].position.y;
+    double ideal_angle = std::atan2(ideal_dy, ideal_dx);
+    
+    // 计算角度差
+    double angle_diff = std::abs(calc_angle - ideal_angle);
+    // 归一化到[-π, π]
+    while (angle_diff > M_PI) angle_diff -= 2 * M_PI;
+    while (angle_diff < -M_PI) angle_diff += 2 * M_PI;
+    angle_diff = std::abs(angle_diff);
+    
+    double angle_diff_deg = angle_diff * 180.0 / M_PI;
+    RCLCPP_INFO(node_->get_logger(), "轨迹方向偏差: %.1f度", angle_diff_deg);
+    
+    // 如果方向偏差超过30度，说明配准错误或翻转
+    if (angle_diff_deg > 30.0) {
+        RCLCPP_ERROR(node_->get_logger(), "❌ 轨迹方向偏差过大 (%.1f度 > 30度)，可能发生旋转或翻转", 
+                    angle_diff_deg);
+        return false;
+    }
+    
+    // 3. 检查姿态偏差（采样检查）
+    size_t sample_step = std::max(size_t(1), std::min(waypoints.size(), ideal_waypoints.size()) / 10);
+    double max_orientation_diff = 0.0;
+    
+    for (size_t i = 0; i < std::min(waypoints.size(), ideal_waypoints.size()); i += sample_step) {
+        // 计算四元数点积（表示相似度）
+        const auto& q1 = waypoints[i].orientation;
+        const auto& q2 = ideal_waypoints[i].orientation;
+        
+        double dot = q1.w * q2.w + q1.x * q2.x + q1.y * q2.y + q1.z * q2.z;
+        dot = std::min(1.0, std::max(-1.0, std::abs(dot)));  // 钳制到[-1,1]
+        
+        double angle_rad = 2.0 * std::acos(dot);
+        double angle_deg = angle_rad * 180.0 / M_PI;
+        
+        if (angle_deg > max_orientation_diff) {
+            max_orientation_diff = angle_deg;
+        }
+    }
+    
+    RCLCPP_INFO(node_->get_logger(), "最大姿态偏差: %.1f度", max_orientation_diff);
+    
+    // 如果姿态偏差超过30度，说明有翻转
+    if (max_orientation_diff > 30.0) {
+        RCLCPP_ERROR(node_->get_logger(), "❌ 姿态偏差过大 (%.1f度 > 30度)，可能发生翻转", 
+                    max_orientation_diff);
+        return false;
+    }
+    
+    RCLCPP_INFO(node_->get_logger(), "✓ 轨迹验证通过 (中心:%.1fcm 方向:%.1f° 姿态:%.1f°)", 
+               center_offset * 100.0, angle_diff_deg, max_orientation_diff);
     return true;
 }
 
