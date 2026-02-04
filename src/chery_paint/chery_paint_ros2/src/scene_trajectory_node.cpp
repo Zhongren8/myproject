@@ -181,20 +181,43 @@ private:
         table.header.stamp = this->now();
         table.id = "table";
 
-        // 定义桌面尺寸和位置（机械臂安装在桌子中心）
+        // 桌面尺寸：长2.0m，宽1.2m
+        // 机械臂安装在桌子右上角，基座圆（半径约0.15m）与桌面边缘相切
+        // Y轴朝右下，与桌子短边夹角45度
         shape_msgs::msg::SolidPrimitive primitive;
         primitive.type = primitive.BOX;
         primitive.dimensions.resize(3);
-        primitive.dimensions[primitive.BOX_X] = 2.0;  // 桌面宽度 1.0m (x方向)
-        primitive.dimensions[primitive.BOX_Y] = 2.0;  // 桌面长度 2.0m (y方向)
+        primitive.dimensions[primitive.BOX_X] = 2.0;  // 桌面长度 2.0m
+        primitive.dimensions[primitive.BOX_Y] = 1.2;  // 桌面宽度 1.2m
         primitive.dimensions[primitive.BOX_Z] = 0.01; // 桌面厚度 1cm
 
-        // 桌面位置（机械臂底座在桌子上方10cm）
+        // 桌面姿态：绕Z轴旋转+45度（Y轴朝右下）
         geometry_msgs::msg::Pose table_pose;
-        table_pose.orientation.w = 1.0;
-        table_pose.position.x = 0.0; // 桌子中心与机械臂基座对齐
-        table_pose.position.y = 0.0;
-        table_pose.position.z = -0.10; // 桌面顶部在 z=-0.10（机械臂底座在桌子上方10cm）
+        tf2::Quaternion q;
+        q.setRPY(0, 0, M_PI / 4.0);  // 旋转+45度
+        table_pose.orientation.x = q.x();
+        table_pose.orientation.y = q.y();
+        table_pose.orientation.z = q.z();
+        table_pose.orientation.w = q.w();
+        
+        // 桌面位置计算
+        // 机械臂在右上角，基座半径0.15m与边缘相切
+        // 旋转+45度后，桌子中心相对机械臂的位置
+        const double table_length = 2.0;  // 长边（X方向，旋转前）
+        const double table_width = 1.2;   // 短边（Y方向，旋转前）
+        const double base_radius = 0.15;  // 机械臂基座半径
+        
+        // 旋转前坐标系中，机械臂距离桌子右边缘和上边缘都是base_radius
+        // 桌子中心在旋转前坐标系中的位置
+        double center_x_local = -(table_length / 2.0 - base_radius);  // -0.85m
+        double center_y_local = -(table_width / 2.0 - base_radius);   // -0.45m
+        
+        // 旋转+45度后的中心位置（绕Z轴旋转）
+        double cos_45 = std::cos(M_PI / 4.0);
+        double sin_45 = std::sin(M_PI / 4.0);
+        table_pose.position.x = center_x_local * cos_45 - center_y_local * sin_45;  // 约-0.283m
+        table_pose.position.y = center_x_local * sin_45 + center_y_local * cos_45;  // 约-0.919m
+        table_pose.position.z = -0.10;  // 桌面顶部在z=-0.10（机械臂底座上方10cm）
 
         table.primitives.push_back(primitive);
         table.primitive_poses.push_back(table_pose);
