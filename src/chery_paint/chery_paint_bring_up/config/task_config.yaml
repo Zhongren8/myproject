@@ -20,8 +20,8 @@
       pre_paint: [-67.14, 12.22, 101.30, 0.71, 91.15, -23.12]
       home: [-76.55, 53.96, 119.14, -23.54, 90.20, -33.60]
       obstacle_scan: [-45.0, 32.0, 66.0, -28.0, 66.0, 38.0]
-      point_cloud_capture_left: [-30.54, 15.13, 74.40, -30.86, 89.98, 14.38]
-      point_cloud_capture_right: [-59.79, 6.83, 68.07, -28.89, 89.99, -14.87]
+      point_cloud_capture_left: [-32.28, 14.47, 73.50, -30.56, 89.79, 12.64]
+      point_cloud_capture_right: [-57.46, 9.18, 70.13, -28.61, 90.04, -12.53]
 
     trajectory_file_path: "/home/xuhongwei/AUBO_i10/trajectory"
 
