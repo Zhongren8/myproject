@@ -77,14 +77,12 @@
                             </Retry>
                         
                             <!-- 步骤8: 根据点云数据计算喷漆轨迹 -->
-                            <Retry num_attempts="5" name="retry_only_calculate">
-                                <CalculatePaintTrajectory 
+                            <CalculatePaintTrajectory 
                                 name="calculate_paint_trajectory"
                                 left_point_cloud="{left_point_cloud}"
                                 right_point_cloud="{right_point_cloud}"
                                 waypoints="{paint_waypoints}"
                                 timeout="60.0"/>
-                            </Retry>
                         </Sequence>
                     </Retry>
 
