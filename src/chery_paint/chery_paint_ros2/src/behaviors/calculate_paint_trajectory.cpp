@@ -688,7 +688,7 @@ bool CalculatePaintTrajectory::validateAgainstIdealTrajectory(
     RCLCPP_INFO(node_->get_logger(), "中心偏移:           %.1fcm (阈值: <16cm)", center_offset * 100.0);
     RCLCPP_INFO(node_->get_logger(), "方向偏差:           %.1f度 (阈值: <30度)", angle_diff_deg);
     RCLCPP_INFO(node_->get_logger(), "逐点位置偏差平均:   %.1fcm (阈值: <15cm)", avg_position_error * 100.0);
-    RCLCPP_INFO(node_->get_logger(), "位置偏差标准差:     %.1fcm (阈值: <5cm)", std_position_error * 100.0);
+    RCLCPP_INFO(node_->get_logger(), "位置偏差标准差:     %.1fcm (阈值: <3cm)", std_position_error * 100.0);
     RCLCPP_INFO(node_->get_logger(), "平均姿态偏差:       %.1f度 (阈值: <20度)", avg_orientation_diff);
     RCLCPP_INFO(node_->get_logger(), "最大姿态偏差:       %.1f度 (阈值: <30度)", max_orientation_diff);
     RCLCPP_INFO(node_->get_logger(), "================================");
@@ -697,7 +697,7 @@ bool CalculatePaintTrajectory::validateAgainstIdealTrajectory(
     // - 中心偏移 < 16cm
     // - 方向偏差 < 30度
     // - 平均位置偏差 < 15cm
-    // - 位置标准差 < 5cm（确保一致性）
+    // - 位置标准差 < 3cm（确保一致性）
     // - 平均姿态偏差 < 20度
     // - 最大姿态偏差 < 30度
     
@@ -723,8 +723,8 @@ bool CalculatePaintTrajectory::validateAgainstIdealTrajectory(
         failed_reasons += " [位置偏差]";
     }
     
-    if (std_position_error > 0.05) {
-        RCLCPP_ERROR(node_->get_logger(), "❌ 位置偏差标准差过大 (%.1fcm > 5cm)，轨迹不一致", 
+    if (std_position_error > 0.03) {
+        RCLCPP_ERROR(node_->get_logger(), "❌ 位置偏差标准差过大 (%.1fcm > 3cm)，轨迹不一致", 
                     std_position_error * 100.0);
         validation_passed = false;
         failed_reasons += " [标准差]";
