@@ -1,0 +1,12 @@
+# CalculatePaintTrajectory.srv
+# 从点云数据计算喷漆轨迹服务定义
+
+# 请求：点云数据，纹理点云，带RGB信息的点云
+sensor_msgs/PointCloud2 cloud             # 输入点云（合并后的左右视角点云）
+
+---
+
+# 响应
+bool success                              # 是否成功
+string message                            # 响应消息
+geometry_msgs/Pose[] waypoints            # 轨迹点数组（位姿列表）

@@ -18,6 +18,7 @@ find_package(nav_msgs REQUIRED)
 set(srv_files
   "srv/SendCommand.srv"
   "srv/GetPaintTrajectory.srv"
+  "srv/CalculatePaintTrajectory.srv"
   "srv/PublishPointCloud.srv"
   "srv/PublishTrajectory.srv"
   "srv/SaveTrajectory.srv"
